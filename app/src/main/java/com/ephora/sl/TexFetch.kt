@@ -180,7 +180,7 @@ object TexFetch {
           .url(url)
           .header("Accept", "image/x-j2c, image/jp2, image/jpeg, image/png, image/webp, image/*")
           .header("Accept-Encoding", "identity")
-          .header("User-Agent", "EPHORASL/7.70")
+          .header("User-Agent", "EPHORASL/" + BuildConfig.VERSION_NAME)
           .build()
 
         client.newCall(http).execute().use { response ->

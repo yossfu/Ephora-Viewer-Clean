@@ -354,9 +354,11 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
           cux.toFloat(), cuy.toFloat(), cuz.toFloat()
         )
         // Orbit yaw is the angle of the CAMERA POSITION around the avatar.
-        // Movement forward must follow the CAMERA VIEW direction, which is 180°
-        // opposite that orbit vector in third-person mode.
-        AgentLoop.cameraYaw = (orbitYaw + Math.PI).toFloat()
+        // Movement forward must follow the CAMERA VIEW direction: with the
+        // SL view axis AtAxis.xy = (-cos o, +sin o), the yaw that matches it
+        // is PI - orbitYaw (orbitYaw + PI flips the Y sign and the avatar
+        // would walk toward the camera instead of away from it).
+        AgentLoop.cameraYaw = (Math.PI - orbitYaw).toFloat()
       } catch(_: Throwable) {}
       Matrix.multiplyMM(vp, 0, projection, 0, camera, 0)
       drawCount = 0

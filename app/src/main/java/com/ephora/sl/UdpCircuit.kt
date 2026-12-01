@@ -369,12 +369,19 @@ object UdpCircuit {
   }
   fun agentUpdate(agentId: String, sessionId: String, controlFlags: Int = 0, cx: Float = 128f, cy: Float = 128f, cz: Float = 25f, far: Float = 256f, bodyYaw: Float = 0f, headYaw: Float = 0f, ax: Float = 0f, ay: Float = 1f, az: Float = 0f, lx: Float = -1f, ly: Float = 0f, lz: Float = 0f, ux: Float = 0f, uy: Float = 0f, uz: Float = 1f): ByteArray {
     // Official AgentUpdate wire order from Second Life message_template.msg.
-    val p = ByteBuffer.allocate(123).order(ByteOrder.LITTLE_ENDIAN)
+    // Total payload is 115 bytes: LLQuaternion on the wire is 12 bytes (x,y,z);
+    // w is NOT sent, the receiver rebuilds it as +sqrt(1-x^2-y^2-z^2).
+    // Sending w (16 bytes per quaternion, 123 total) shifts every field after
+    // BodyRotation, so the sim never sees ControlFlags and the avatar never moves.
+    val p = ByteBuffer.allocate(115).order(ByteOrder.LITTLE_ENDIAN)
     p.put(0x04.toByte())
     p.put(uuidBE(agentId)); p.put(uuidBE(sessionId))
     fun putYaw(yaw: Float) {
-      val half = yaw.toDouble() * 0.5
-      p.putFloat(0f); p.putFloat(0f); p.putFloat(kotlin.math.sin(half).toFloat()); p.putFloat(kotlin.math.cos(half).toFloat())
+      // Normalize to (-PI, PI] first: w is rebuilt positive, so a yaw beyond
+      // 180 degrees would read back with the sign flipped.
+      val y = Math.atan2(Math.sin(yaw.toDouble()), Math.cos(yaw.toDouble()))
+      val half = y * 0.5
+      p.putFloat(0f); p.putFloat(0f); p.putFloat(kotlin.math.sin(half).toFloat())
     }
     putYaw(bodyYaw); putYaw(headYaw)
     p.put(0x00.toByte())
