@@ -307,6 +307,16 @@ object AgentLoop {
         val known = imgReqSent.contains(u)
         if (known && now - last < 15_000L) continue
         if (known && ImageAssets.hasPending(u)) continue
+        val tries = imgReqTry[u] ?: 0
+        if (known && tries >= 10) {
+          // El sim no envía esta imagen (RequestImage sin respuesta tras 10
+          // intentos, ~2.5 min). Seguir pidiéndola cada 15 s para siempre solo
+          // gasta batería y ancho de banda; la recuperación es por HTTP con
+          // una seed válida o con un login nuevo.
+          if (tries == 10) { try { onTick?.invoke("IMAGE-UDP-ABANDONO id8=" + u.take(8) + " intentos=10") } catch(_: Throwable) {} }
+          imgReqTry[u] = tries + 1
+          continue
+        }
 
         val b = UdpCircuit.requestImage(s.agentId, s.sessionId, u)
         try { sk.send(DatagramPacket(b, b.size, ad, s.simPort)) } catch (_: Throwable) { continue }

@@ -16,6 +16,11 @@ object CapsManager {
   val WANT = listOf("EventQueueGet","FetchInventory2","FetchLib2","FetchInventoryDescendents2","GetTexture","ViewerAsset","GetMesh","GetMesh2","ViewerStats","AgentState","UpdateAgentInformation","ChatSessionRequest","EnvironmentSettings","SimulatorFeatures")
   @Volatile private var lastTextureCapsRefreshMs = 0L
   @Volatile private var textureCapsRefreshCount = 0L
+  // Resultado del último POST a la seed: 200 = seed válida, 404 = seed muerta
+  // (de un login anterior), -1 = error de red. Una seed muerta es la causa de
+  // los 403 de texturas: la única recuperación es un login nuevo.
+  @Volatile var lastSeedCode = 0
+  @Volatile var seedDeadAtMs = 0L
 
   /**
    * Re-acquire region capabilities after an asset CDN 403. The official viewer
@@ -36,7 +41,16 @@ object CapsManager {
             " n=" + textureCapsRefreshCount + " " + line.take(500)
         )
       } catch(_: Throwable) {}
-      caps["ViewerAsset"]?.isNotBlank() == true || caps["GetTexture"]?.isNotBlank() == true
+      // Antes esto devolvía true con las capabilities VIEJAS aunque la seed
+      // hubiera dado 404, así que TexFetch reintentaba las mismas URLs
+      // muertas para siempre (900 fallos). Solo éxito si la seed respondió 200
+      // y las capabilities de textura están presentes.
+      val ok = lastSeedCode in 200..299 &&
+        (caps["ViewerAsset"]?.isNotBlank() == true || caps["GetTexture"]?.isNotBlank() == true)
+      if (!ok && lastSeedCode == 404) {
+        try { AgentLoop.onTick?.invoke("CAPS-SEED-MUERTO code=404: la seed es de un login viejo. Haz LOGIN NUEVO para recuperar texturas (la seed nueva viene con el login).") } catch(_: Throwable) {}
+      }
+      ok
     } catch(_: Throwable) { false }
   }
 
@@ -191,11 +205,27 @@ object CapsManager {
       client.newCall(req).execute().use { resp ->
         val code = resp.code
         val txt = try { resp.body?.string() ?: "" } catch(e: Throwable) { "readErr" }
-        if (code !in 200..299) { meshUrlState = "caps-http-$code"; return@withContext "CAPS method=POST seedHost=" + seedHost + " seedLen=" + seedUrl.length + " seedTieneCap=" + hasCap + " seedTail4=" + tail4 + " reqCaps=" + WANT.size + " reqBodyLen=" + reqBody.length + " reqPreview=" + reqPrev + " code=" + code + " CT=[" + ctSent + "] Accept=[" + acSent + "] respLen=" + txt.length + " respPreview=" + txt.replace("\r", "").replace("\n", " ").take(800) }
+        if (code !in 200..299) {
+          meshUrlState = "caps-http-$code"
+          // La seed es de un login anterior y el sim ya no la reconoce.
+          // Las capabilities guardadas son URLs muertas (403 en texturas):
+          // limpiarlas para no seguir usándolas ni reportar éxito falso.
+          // La única recuperación es un login nuevo (trae seed nueva).
+          caps = emptyMap()
+          capsCount = 0
+          viewerAssetUrl = ""
+          meshUrl = ""
+          lastEqUrl = ""
+          lastSeedCode = code
+          seedDeadAtMs = System.currentTimeMillis()
+          return@withContext "CAPS method=POST seedHost=" + seedHost + " seedLen=" + seedUrl.length + " seedTieneCap=" + hasCap + " seedTail4=" + tail4 + " reqCaps=" + WANT.size + " reqBodyLen=" + reqBody.length + " reqPreview=" + reqPrev + " code=" + code + " CT=[" + ctSent + "] Accept=[" + acSent + "] respLen=" + txt.length + " respPreview=" + txt.replace("\r", "").replace("\n", " ").take(800)
+        }
         rawHasEQ = txt.contains("EventQueueGet")
         lastKeys = allKeys(txt, 20)
         caps = parseSeedMap(txt)
         capsCount = caps.size
+        lastSeedCode = 200
+        seedDeadAtMs = 0L
         lastEqUrl = caps["EventQueueGet"] ?: ""
         try { viewerAssetUrl = caps["ViewerAsset"] ?: "" } catch(_: Throwable) {}
         try {
@@ -220,6 +250,6 @@ object CapsManager {
         val meta = metaSubKeys(txt)
         "CAPS method=POST seedHost=" + seedHost + " seedLen=" + seedUrl.length + " seedTieneCap=" + hasCap + " seedTail4=" + tail4 + " reqCaps=" + WANT.size + " reqBodyLen=" + reqBody.length + " reqPreview=" + reqPrev + " code=200 respLen=" + txt.length + " respPreview=" + txt.replace("\r", "").replace("\n", " ").take(800) + " keys=" + lastKeys.joinToString(",") + " rawTieneEQ=" + (if (rawHasEQ) "si" else "no") + " tieneEventQueueGet=" + hasEq + " capsCount=" + capsCount + " metaKeys=" + meta.joinToString(",") + " meshCap=" + meshUrlState
       }
-    } catch(e: Throwable) { meshUrlState = "caps-${e.javaClass.simpleName}"; "CAPS method=POST seedHost=" + seedHost + " seedLen=" + seedUrl.length + " FAIL " + LoginManager.errText(e, "").take(400) }
+    } catch(e: Throwable) { meshUrlState = "caps-${e.javaClass.simpleName}"; lastSeedCode = -1; "CAPS method=POST seedHost=" + seedHost + " seedLen=" + seedUrl.length + " FAIL " + LoginManager.errText(e, "").take(400) }
   }
 }
