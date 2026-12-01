@@ -4,7 +4,7 @@ import java.nio.ByteOrder
 import java.util.Locale
 object PrimDecoder {
   data class TextureFace(val uuid: String, val scaleS: Float, val scaleT: Float, val offsetS: Float, val offsetT: Float, val rotation: Float, val r: Float, val g: Float, val b: Float, val a: Float, val texGen: Int = 0)
-  data class Prim(val id: Long, var tipo: Int, var x: Double, var y: Double, var z: Double, var sx: Float, var sy: Float, var sz: Float, var yaw: Float, var seen: Long, var rotX: Float = 0f, var rotY: Float = 0f, var rotZ: Float = 0f, var rotW: Float = 1f, var mat: Int = -1, var tex: String = "", var texScaleS: Float = 1f, var texScaleT: Float = 1f, var texOffsetS: Float = 0f, var texOffsetT: Float = 0f, var texRotation: Float = 0f, var texR: Float = 1f, var texG: Float = 1f, var texB: Float = 1f, var texA: Float = 1f, var texFaces: List<TextureFace> = emptyList(), var pathCurve: Int = 0x10, var profileCurve: Int = 0x01, var meshId: String = "", var hasShape: Boolean = false, var shPb: Float = 0f, var shPe: Float = 1f, var shPsx: Float = 1f, var shPsy: Float = 1f, var shShx: Float = 0f, var shShy: Float = 0f, var shTw: Float = 0f, var shTwb: Float = 0f, var shRo: Float = 0f, var shTpx: Float = 0f, var shTpy: Float = 0f, var shRev: Float = 0f, var shSk: Float = 0f, var shQb: Float = 0f, var shQe: Float = 1f, var shQh: Float = 0f, var parentId: Long = 0L)
+  data class Prim(val id: Long, var tipo: Int, var x: Double, var y: Double, var z: Double, var sx: Float, var sy: Float, var sz: Float, var yaw: Float, var seen: Long, var rotX: Float = 0f, var rotY: Float = 0f, var rotZ: Float = 0f, var rotW: Float = 1f, var mat: Int = -1, var tex: String = "", var texScaleS: Float = 1f, var texScaleT: Float = 1f, var texOffsetS: Float = 0f, var texOffsetT: Float = 0f, var texRotation: Float = 0f, var texR: Float = 1f, var texG: Float = 1f, var texB: Float = 1f, var texA: Float = 1f, var texFaces: List<TextureFace> = emptyList(), var pathCurve: Int = 0x10, var profileCurve: Int = 0x01, var meshId: String = "", var hasShape: Boolean = false, var shPb: Float = 0f, var shPe: Float = 1f, var shPsx: Float = 1f, var shPsy: Float = 1f, var shShx: Float = 0f, var shShy: Float = 0f, var shTw: Float = 0f, var shTwb: Float = 0f, var shRo: Float = 0f, var shTpx: Float = 0f, var shTpy: Float = 0f, var shRev: Float = 0f, var shSk: Float = 0f, var shQb: Float = 0f, var shQe: Float = 1f, var shQh: Float = 0f, var parentId: Long = 0L, var parentKnown: Boolean = false)
   var nTerse = 0L
   var nComp = 0L
   var nFull = 0L
@@ -641,7 +641,7 @@ object PrimDecoder {
         val l=kotlin.math.sqrt(rotX*rotX+rotY*rotY+rotZ*rotZ+rotW*rotW).coerceAtLeast(1e-6f)
         r.rotX=rotX/l;r.rotY=rotY/l;r.rotZ=rotZ/l;r.rotW=rotW/l
       }
-      r.seen=now;if(parentId>=0L)r.parentId=parentId;if(mat>=0)r.mat=mat;if(tex.isNotEmpty())r.tex=tex
+      r.seen=now;if(parentId>=0L){r.parentId=parentId;r.parentKnown=true};if(mat>=0)r.mat=mat;if(tex.isNotEmpty())r.tex=tex
     }}catch(_:Throwable){}
   }
 
@@ -1098,7 +1098,7 @@ object PrimDecoder {
         val parentId = ((p[o].toInt() and 255) or ((p[o + 1].toInt() and 255) shl 8) or ((p[o + 2].toInt() and 255) shl 16) or ((p[o + 3].toInt() and 255) shl 24)).toLong() and 0xFFFFFFFFL
         val updateFlags = ((p[o + 4].toInt() and 255) or ((p[o + 5].toInt() and 255) shl 8) or ((p[o + 6].toInt() and 255) shl 16) or ((p[o + 7].toInt() and 255) shl 24))
         o += 8
-        synchronized(recs) { recs[id]?.parentId = parentId }
+        synchronized(recs) { recs[id]?.let { it.parentId = parentId; it.parentKnown = true } }
         try { if (fullQ.size < 2) fullQ.add("FULL-PARENT id=$id parent=$parentId flags=0x${updateFlags.toUInt().toString(16)}") } catch(_: Throwable) {}
         if (o + 23 > p.size) { try { stashFullMu("shape23", muId, muIlen, muPc, muIn, wA.size, wC.size, wD.size) } catch(_: Throwable) {}; break }
         val sh = parseShape23(p, o) ?: break

@@ -31,6 +31,10 @@ object UdpCircuit {
   }
   fun resetRx() { rxTotal = 0; rxByName.clear() }
   fun lastSeq(): Long = (seq - 1).toLong() and 0xFFFFFFFFL
+  // Longitud del último payload de AgentUpdate construido (115 B). El TX-HEX
+  // se trunca a 64 B y nunca muestra los ControlFlags (van al final del
+  // paquete), así que esta variable alimenta la línea de log AU-ENVIA.
+  @Volatile var lastAuPayloadLen = 0
   fun uuidBE(u: String): ByteArray {
     val id = try { UUID.fromString(u) } catch(_: Throwable) { UUID(0L, 0L) }
     val bb = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN)
@@ -48,6 +52,22 @@ object UdpCircuit {
   fun headerUnreliable(): ByteArray {
     val bb = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
     bb.put(0x00.toByte())
+    bb.putInt(seq++)
+    bb.put(0x00.toByte())
+    return bb.array()
+  }
+  // Cabecera unreliable + ZEROCODED (flag 0x80). OBLIGATORIA para AgentUpdate:
+  // su cuerpo va zerocodeado (zeroEncode) y el sim decide si decodificarlo
+  // SOLO por este bit (igual que hace el decode() de esta misma clase:
+  // "if ((flags and 0x80) != 0) body = zeroDecode(body)"). Con headerUnreliable()
+  // (0x00) el sim parseaba el cuerpo zerocodeado como si fuera raw: BodyRotation.x
+  // salía -5.76e35 (cuaternión inválido) y ControlFlags se leía corrido, así que
+  // el sim nunca veía AT_POS y el avatar jamás se movía. Los demás mensajes con
+  // headerUnreliable() (ackPacket, completePingCheck) llevan el cuerpo en raw, por
+  // eso a ellos no les afectaba.
+  fun headerUnreliableZerocoded(): ByteArray {
+    val bb = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+    bb.put(0x80.toByte())
     bb.putInt(seq++)
     bb.put(0x00.toByte())
     return bb.array()
@@ -390,7 +410,11 @@ object UdpCircuit {
     p.putFloat(lx); p.putFloat(ly); p.putFloat(lz)
     p.putFloat(ux); p.putFloat(uy); p.putFloat(uz)
     p.putFloat(far); p.putInt(controlFlags); p.put(0x00.toByte())
-    return headerUnreliable() + zeroEncode(p.array())
+    lastAuPayloadLen = p.array().size
+    // Cabecera 0x80 (unreliable + zerocoded): el cuerpo va zerocodeado y el sim
+    // solo lo decodifica si este bit está puesto. Con headerUnreliable() (0x00)
+    // el sim lo parseaba como raw y el avatar nunca se movía.
+    return headerUnreliableZerocoded() + zeroEncode(p.array())
   }
 
   suspend fun handshakeOnce(): String = withContext(Dispatchers.IO) {

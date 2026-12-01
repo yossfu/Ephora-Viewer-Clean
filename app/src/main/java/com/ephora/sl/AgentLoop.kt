@@ -63,6 +63,32 @@ object AgentLoop {
       return "camReport-error"
     }
   }
+  // El avatar propio es el avatar (tipo 47) más cercano a la posición
+  // predicha (px/py/pz). Su parentId dice si está sentado: 0 = de pie (o
+  // volando), distinto de 0 = hijo de / sentado sobre ese objeto. Solo se
+  // acepta si está a menos de 10 m; si no hay ninguno cerca, es null.
+  fun ownAvatar(): PrimDecoder.Prim? {
+    try {
+      var best: PrimDecoder.Prim? = null
+      var bestD = Double.MAX_VALUE
+      for (o in objetos) {
+        if (o.tipo != 47) continue
+        val dx = o.x - px; val dy = o.y - py; val dz = o.z - pz
+        val d = dx * dx + dy * dy + dz * dz
+        if (d < bestD) { bestD = d; best = o }
+      }
+      if (best == null || bestD > 100.0) return null
+      return best
+    } catch (_: Throwable) { return null }
+  }
+  fun ownAvatarLine(): String {
+    try {
+      val av = ownAvatar() ?: return "AVATAR-PROPIO sin-avatar-cercano"
+      val parentTxt = if (av.parentKnown) av.parentId.toString() else "?"
+      val d = Math.sqrt((av.x - px) * (av.x - px) + (av.y - py) * (av.y - py) + (av.z - pz) * (av.z - pz))
+      return "AVATAR-PROPIO parent=" + parentTxt + " pos=" + "%.1f,%.1f,%.1f".format(av.x, av.y, av.z) + " dist=" + "%.1f".format(d) + "m"
+    } catch (_: Throwable) { return "AVATAR-PROPIO error" }
+  }
   fun sendThrottle(tag: String) {
     try {
       val s = LoginManager.Session
@@ -851,6 +877,10 @@ object AgentLoop {
             tx++
             val hx = UdpCircuit.txHex("AgentUpdate", UdpCircuit.lastSeq(), b)
             if (f != 0 && !movOn) { try { onTick?.invoke(hx) } catch(_: Throwable) {} }
+            // El TX-HEX se trunca a 64 B y los ControlFlags van al final del
+            // paquete (offset 110-113 de 115 B), así que nunca se ven ahí.
+            // Esta línea confirma la longitud real y los flags enviados.
+            if (f != 0 && !movOn) { try { onTick?.invoke("AU-ENVIA len=" + UdpCircuit.lastAuPayloadLen + " flags=" + f) } catch(_: Throwable) {} }
             if (f != 0 || now - t0 >= 10000) lastAuHex = hx
           } catch(_: Throwable) {}
           }

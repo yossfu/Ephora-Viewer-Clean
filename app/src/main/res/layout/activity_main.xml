@@ -351,57 +351,6 @@
 
             </LinearLayout>
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:paddingTop="8dp">
-
-                <Button
-                    android:id="@+id/joyL"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="◀"
-                    android:textSize="15sp"
-                    android:minHeight="52dp"
-                    android:textColor="#22D3EE"
-                    android:background="@drawable/btn_dark" />
-
-                <Button
-                    android:id="@+id/joyF"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="▲"
-                    android:textSize="15sp"
-                    android:minHeight="52dp"
-                    android:textColor="#22D3EE"
-                    android:background="@drawable/btn_dark" />
-
-                <Button
-                    android:id="@+id/joyB"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="▼"
-                    android:textSize="15sp"
-                    android:minHeight="52dp"
-                    android:textColor="#22D3EE"
-                    android:background="@drawable/btn_dark" />
-
-                <Button
-                    android:id="@+id/joyR"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="▶"
-                    android:textSize="15sp"
-                    android:minHeight="52dp"
-                    android:textColor="#22D3EE"
-                    android:background="@drawable/btn_dark" />
-
-            </LinearLayout>
         </LinearLayout>
 
         <FrameLayout
