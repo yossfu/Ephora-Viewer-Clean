@@ -369,8 +369,12 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       updateTerrain()
       drawTerrain()
       if (DRAW_WATER_SURFACE) drawWater()
-      val avatarObject = nearestAvatar(objects)
-      if (avatarObject != null) drawRealAvatar(avatarObject)
+      // 7.79: el avatar propio se identifica aquí para el filtro de
+      // appearance; TODOS los avatares se dibujan en el bucle de objetos
+      // (antes solo se dibujaba el más cercano y los demás desaparecían).
+      // El objetivo de cámara no cambia: sigue siendo la posición predicha
+      // (targetX/Y/Z desde AgentLoop.px/py/pz).
+      val ownAvatarRec = try { AgentLoop.ownAvatar() } catch(_: Throwable) { null }
       val n = objects.size.coerceAtMost(MAX_OBJECTS)
       // Keep rendering bounded by the same progressive interest distance sent to
       // the simulator. This prevents the mobile GPU from processing distant work
@@ -470,8 +474,10 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
             }
           }
         } else if (isAvatar) {
-          // Never substitute a sphere/capsule for an SL avatar.
-          continue
+          // 7.79: dibujar TODOS los avatares con su malla .llm real (antes
+          // solo se dibujaba el más cercano y los demás desaparecían al
+          // segundo). Nunca una esfera/cápsula sustituta.
+          drawRealAvatar(o, o.id == ownAvatarRec?.id)
         } else {
           // Never fabricate a cube for a real-world object. Until its primitive
           // shape or mesh LOD is decoded, keep it pending/invisible. This avoids
@@ -541,6 +547,18 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
     GLES20.glUniform1i(samplerLoc, 0)
+    // 7.79: las caras con alfa < 1 (transparencias: ventanas, cristal, humo)
+    // se dibujaban como opacas porque nunca se activaba GL_BLEND: de ahí los
+    // objetos "empalmados" y la visibilidad incorrecta. El shader ya emite
+    // base.a (textura x uColor), así que el blend funciona sin tocar el
+    // shader. Solo para ese dibujo: sin escribir en el depth buffer, para
+    // no tapar lo que hay detrás. El camino opaco queda igual.
+    val transparent = effectiveColor.size >= 4 && effectiveColor[3] < 1f
+    if (transparent) {
+      GLES20.glEnable(GLES20.GL_BLEND)
+      GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+      GLES20.glDepthMask(false)
+    }
     b.position(0)
     GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, STRIDE, b)
     b.position(3)
@@ -549,6 +567,10 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, STRIDE, b)
     GLES20.glEnableVertexAttribArray(posLoc); GLES20.glEnableVertexAttribArray(normalLoc); GLES20.glEnableVertexAttribArray(uvLoc)
     GLES20.glDrawArrays(GLES20.GL_TRIANGLES, firstVertex, vertexCount)
+    if (transparent) {
+      GLES20.glDepthMask(true)
+      GLES20.glDisable(GLES20.GL_BLEND)
+    }
     drawCount++
   }
   private fun textureFor(uuid: String): Int {
@@ -627,40 +649,34 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     }
   }
 
-  private fun nearestAvatar(objects: List<PrimDecoder.Prim>): PrimDecoder.Prim? {
-    var best: PrimDecoder.Prim? = null
-    var bestD = Double.MAX_VALUE
-    for (o in objects) {
-      if (o.tipo != 47) continue
-      val dx = o.x - AgentLoop.px
-      val dy = o.y - AgentLoop.py
-      val dz = o.z - AgentLoop.pz
-      val d = dx * dx + dy * dy + dz * dz
-      if (d < bestD) { bestD = d; best = o }
-    }
-    return best
-  }
-
-  private fun drawRealAvatar(av: PrimDecoder.Prim) {
+  private fun drawRealAvatar(av: PrimDecoder.Prim, isOwn: Boolean = false) {
     loadAvatarAssets()
     val x = av.x - 128.0
     val y = av.z
     val z = -(av.y - 128.0)
     val neutral = floatArrayOf(1f, 1f, 1f, 1f)
-    val upperTex = AvatarAppearanceState.texture(AvatarAppearanceState.TEX_UPPER_BAKED)
-    val lowerTex = AvatarAppearanceState.texture(AvatarAppearanceState.TEX_LOWER_BAKED)
-    val headTex = AvatarAppearanceState.texture(AvatarAppearanceState.TEX_HEAD_BAKED)
+    // 7.79: baked por agente. Si el rec tiene UUID (full/comp), se usan SUS
+    // baked; si no (solo terse) y es el avatar propio, las del singleton
+    // (que solo guarda la appearance propia); si no, sin textura (blanco).
+    // Nunca las baked de otro avatar. Los placeholders IMG_USE_BAKED_* ya
+    // los filtran texture()/textureFor() (-> "").
+    val agentUuid = try { PrimDecoder.uuidForLocal(av.id) } catch(_: Throwable) { null }
+    fun tex(face: Int): String {
+      if (agentUuid != null) return AvatarAppearanceState.textureFor(agentUuid, face)
+      if (isOwn) return AvatarAppearanceState.texture(face)
+      return ""
+    }
+    val upperTex = tex(AvatarAppearanceState.TEX_UPPER_BAKED)
+    val lowerTex = tex(AvatarAppearanceState.TEX_LOWER_BAKED)
+    val headTex = tex(AvatarAppearanceState.TEX_HEAD_BAKED)
     if (avatarUpper != null && avatarUpperVerts > 0) {
       drawMesh(avatarUpper, avatarUpperVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, upperTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW)
-      frAvatar++
     }
     if (avatarLower != null && avatarLowerVerts > 0) {
       drawMesh(avatarLower, avatarLowerVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, lowerTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW)
-      frAvatar++
     }
     if (avatarHead != null && avatarHeadVerts > 0) {
       drawMesh(avatarHead, avatarHeadVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, headTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW)
-      frAvatar++
     }
   }
 

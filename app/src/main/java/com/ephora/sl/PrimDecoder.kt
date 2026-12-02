@@ -140,6 +140,32 @@ object PrimDecoder {
   @Volatile var meshParamLast = "-"
   private val hexFam = LinkedHashSet<Int>()
   private val recs = LinkedHashMap<Long, Prim>()
+  // 7.79: localId -> UUID de agente/objeto (de FullID en ObjectUpdate y
+  // ObjectUpdateCompressed). Permite filtrar la AvatarAppearance por
+  // agent_id al dibujar cada avatar. Solo lo llenan parseFull/parseComp;
+  // los recs que solo llegan por terse no tienen UUID hasta su primer
+  // update completo. Se vacía en reset() (login/teleport).
+  private val uuidByLocal = HashMap<Long, String>()
+  fun uuidForLocal(id: Long): String? {
+    return try { synchronized(recs) { uuidByLocal[id] } } catch(_: Throwable) { null }
+  }
+  private fun noteUuid(id: Long, data: ByteArray, off: Int) {
+    try {
+      val u = uuidString(data, off)
+      if (u.isEmpty()) return
+      synchronized(recs) {
+        if (uuidByLocal.size > 10000) uuidByLocal.clear()
+        uuidByLocal[id] = u
+      }
+    } catch(_: Throwable) {}
+  }
+  private fun uuidString(data: ByteArray, off: Int): String {
+    if (off < 0 || off + 16 > data.size) return ""
+    return try {
+      val bb = ByteBuffer.wrap(data, off, 16).order(ByteOrder.BIG_ENDIAN)
+      java.util.UUID(bb.long, bb.long).toString()
+    } catch (_: Throwable) { "" }
+  }
   private data class ShapeData(
     val pathCurve: Int, val profileCurve: Int,
     val pb: Float, val pe: Float, val psx: Float, val psy: Float,
@@ -159,6 +185,7 @@ object PrimDecoder {
         pendingShapes.clear()
         pendingTextures.clear()
         pendingMeshes.clear()
+        uuidByLocal.clear()
       }
     } catch(_: Throwable) {}
     try { famShown.clear() } catch(_: Throwable) {}
@@ -858,7 +885,18 @@ object PrimDecoder {
           try { nTerseQ++ } catch(_: Throwable) {}
           stashFirst(got, id, x, y, z)
           try { censoAdd(censoTerse, id) } catch (_: Throwable) {}
-          put(id, if (qav) 47 else -1, x, y, z, Float.NaN, Float.NaN, Float.NaN, Float.NaN, now)
+          // 7.79: la rama cuantizada (len 32/48/64/80) llamaba a put() SIN
+          // rotación y put() la reseteaba a identidad (0,0,0,1): los prims
+          // inclinados se aplanaban/estiraban en cada terse. El offset del
+          // cuaternión en el bloque cuantizado NO está establecido por las
+          // fuentes disponibles (la wiki documenta el MotionData de
+          // ObjectUpdate, no el bloque terse; Lumiya solo parsea 44/60; el
+          // parser Rust no implementa terse), así que NO se decodifica de
+          // un offset adivinado: se pasa NaN y put() CONSERVA la rotación
+          // anterior (la autoritativa llega por full/comp). Decodificar
+          // desde un offset incorrecto corrompería la rotación; conservar
+          // nunca puede empeorarla.
+          put(id, if (qav) 47 else -1, x, y, z, Float.NaN, Float.NaN, Float.NaN, Float.NaN, now, rotX=Float.NaN, rotY=Float.NaN, rotZ=Float.NaN, rotW=Float.NaN)
         } else if (av == 1) {
           if (len >= 34) {
             val x = bb.getFloat(22).toDouble()
@@ -941,6 +979,8 @@ object PrimDecoder {
             ((blk[18].toInt() and 255) shl 16) or
             ((blk[19].toInt() and 255) shl 24)).toLong() and 0xFFFFFFFFL
           val pcode = blk[20].toInt() and 255
+          // 7.79: FullID (UUID) al inicio del bloque comprimido -> mapa localId->UUID.
+          try { noteUuid(id, blk, 0) } catch(_: Throwable) {}
           val state = blk[21].toInt() and 255
           val crc = ByteBuffer.wrap(blk).order(ByteOrder.LITTLE_ENDIAN).getInt(22)
           val mat = blk[26].toInt() and 255
@@ -1076,6 +1116,8 @@ object PrimDecoder {
         // CITA-LE full-hdr: OMV PacketsBig.cs:13897 ObjectLocalID LE
         val id = bb.int.toLong() and 0xFFFFFFFFL
         val pcode = hb[25].toInt() and 0xFF
+        // 7.79: FullID (UUID) en hb[5..20]: ID U32@0, State@4, FullID@5, CRC@21, PCode@25.
+        try { noteUuid(id, hb, 5) } catch(_: Throwable) {}
         val sx = bb.getFloat(28)
         val sy = bb.getFloat(32)
         val sz = bb.getFloat(36)

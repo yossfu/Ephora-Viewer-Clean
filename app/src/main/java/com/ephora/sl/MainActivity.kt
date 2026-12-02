@@ -214,6 +214,15 @@ class MainActivity : ComponentActivity() {
     // Anillo propio de 20 líneas de movimiento: el flood de texturas
     // expulsaba AU-ENVIA/MOV/POS-RECON del anillo general (12k chars).
     val movRing = mutableListOf<String>()
+    // 7.79: resumen fijo del handshake (handshake=si/no, mv=si/no). El
+    // ---udp--- es un anillo de 12000 caracteres y el resumen del handshake
+    // se perdía por el spam de ACK/FULL-PARENT; este latch no se borra.
+    var udpHsLatch = "UDP-HS sin-handshake"
+    fun noteHs(s: String) {
+      try {
+        if (s.contains("handshake=")) udpHsLatch = s.substringBefore(" hex=").take(300)
+      } catch(_: Throwable) {}
+    }
     val chatLines = mutableListOf<String>()
     fun convName(id: String): String {
       if (id == "local") return "LOCAL"
@@ -313,7 +322,7 @@ class MainActivity : ComponentActivity() {
     }
     fun buildReport(): String {
       val df = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
-      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\n---movimiento---\n"+movRing.joinToString("\n")+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" mundo="+vis(mundo)+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+" comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
+      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+udpHsLatch+"\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\n---movimiento---\n"+movRing.joinToString("\n")+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\n"+AvatarAppearanceState.bakedLine()+" | "+(try { renderer3d?.sunState() ?: "sin-3d" } catch(_: Throwable) { "sin-3d" })+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" mundo="+vis(mundo)+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+"(q="+PrimDecoder.nTerseQ+" f="+PrimDecoder.nTerseF+") comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
     }
     fun snapSession(): StreamBridge.SessionSnap? {
       return try {
@@ -354,7 +363,7 @@ class MainActivity : ComponentActivity() {
         try { LoginManager.Session.simPort = port } catch(_: Throwable) {}
         try { if (seed.isNotBlank()) LoginManager.Session.seedCap = seed } catch(_: Throwable) {}
         try { lastCaps = CapsManager.fetchSeed(LoginManager.Session.seedCap) } catch(_: Throwable) {}
-        try { lastUdp = UdpCircuit.handshakeOnce() } catch(_: Throwable) {}
+        try { lastUdp = UdpCircuit.handshakeOnce(); noteHs(lastUdp) } catch(_: Throwable) {}
         try {
           val ls = EphoraService.loopScope(scope)
           try { AgentLoop.start(ls) } catch(_: Throwable) {}
@@ -397,7 +406,7 @@ class MainActivity : ComponentActivity() {
     fun udpLog(line: String) {
       lastUdp = (lastUdp + "\n" + line).takeLast(12000)
       try {
-        if (line.startsWith("AU-ENVIA") || line.startsWith("MOV ") || line.startsWith("POS-RECON") || line.startsWith("CAM-INTERES") || line.startsWith("AVATAR-PROPIO")) {
+        if (line.startsWith("AU-ENVIA") || line.startsWith("MOV ") || line.startsWith("POS-RECON") || line.startsWith("POS-COARSE") || line.startsWith("CAM-INTERES") || line.startsWith("AVATAR-PROPIO")) {
           movRing.add(line.take(200))
           while (movRing.size > 20) movRing.removeAt(0)
         }
@@ -461,6 +470,7 @@ class MainActivity : ComponentActivity() {
       if (CapsManager.lastEqUrl.isBlank()) { setPhase("Mundo sin EventQueue. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
       try {
         lastUdp = UdpCircuit.handshakeOnce()
+        noteHs(lastUdp)
         refreshConsole()
       } catch(e: Exception) { lastUdp = "UDP UI EXC "+e::class.java.simpleName; setPhase("Error de red UDP. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
       if (!lastUdp.contains("handshake=si")) { setPhase("Sin respuesta del sim. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
@@ -752,7 +762,7 @@ class MainActivity : ComponentActivity() {
             ChatManager.resetSession()
             ChatManager.rxCount = 0
             refreshConsole()
-            lastUdp = UdpCircuit.handshakeOnce(); refreshConsole()
+            lastUdp = UdpCircuit.handshakeOnce(); noteHs(lastUdp); refreshConsole()
             AgentLoop.onTick = { line -> scope.launch { udpLog(line) } }
             EventQueue.EQLoop.onTick = { line -> scope.launch { udpLog(line) } }
             AgentLoop.start(scope)

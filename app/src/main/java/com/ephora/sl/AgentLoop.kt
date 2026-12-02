@@ -87,7 +87,14 @@ object AgentLoop {
       val av = ownAvatar() ?: return "AVATAR-PROPIO sin-avatar-cercano"
       val parentTxt = if (av.parentKnown) av.parentId.toString() else "?"
       val d = Math.sqrt((av.x - px) * (av.x - px) + (av.y - py) * (av.y - py) + (av.z - pz) * (av.z - pz))
-      return "AVATAR-PROPIO parent=" + parentTxt + " pos=" + "%.1f,%.1f,%.1f".format(av.x, av.y, av.z) + " dist=" + "%.1f".format(d) + "m"
+      // 7.79: yaw del avatar propio en grados (de BodyRotation: av.yaw viene
+      // de yawQuat del cuaternión en ObjectUpdate/terse) + altura del terreno
+      // bajo sus pies (para decidir atorado vs sim que ignora el AgentUpdate:
+      // si el avatar está hundido en el terreno o contra un prim, no camina).
+      val yawDeg = Math.toDegrees(av.yaw.toDouble())
+      val terr = try { TerrainMesh.heightAt(av.x.toInt(), av.y.toInt()) } catch(_: Throwable) { Float.NaN }
+      val terrTxt = if (terr.isFinite()) "%.1f".format(terr) else "sin-dato"
+      return "AVATAR-PROPIO id=" + av.id + " parent=" + parentTxt + " pos=" + "%.1f,%.1f,%.1f".format(av.x, av.y, av.z) + " yaw=" + "%.0f".format(yawDeg) + " terr=" + terrTxt + " dist=" + "%.1f".format(d) + "m"
     } catch (_: Throwable) { return "AVATAR-PROPIO error" }
   }
   fun sendThrottle(tag: String) {

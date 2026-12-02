@@ -12,6 +12,31 @@ object AvatarAppearanceState {
   const val TEX_SKIRT_BAKED = 19
   const val TEX_HAIR_BAKED = 20
 
+  // 7.79: UUIDs de los placeholders IMG_USE_BAKED_* (SL wiki "Internal
+  // Textures"). En una TextureEntry significan "usa el baked de este canal",
+  // NO son texturas reales: si se piden por GetTexture, el servicio devuelve
+  // la imagen azul con el texto BAKED_UPPER (eso era la "textura bake" sobre
+  // el avatar). Nunca se aplican ni se piden como textura normal.
+  const val BAKED_HEAD_PH = "5a9f4a74-30f2-821c-b88d-70499d3e7183"
+  const val BAKED_UPPER_PH = "ae2de45c-d252-50b8-5c6e-19f39ce79317"
+  const val BAKED_LOWER_PH = "24daea5f-0539-cfcf-047f-fbc40b2786ba"
+  const val BAKED_EYES_PH = "52cc6bb6-2ee5-e632-d3ad-50197b1dcb8a"
+  const val BAKED_SKIRT_PH = "43529ce8-7faa-ad92-165a-bc4078371687"
+  const val BAKED_HAIR_PH = "09aac1fb-6bce-0bee-7d44-caac6dbb6c63"
+  const val BAKED_LEFTARM_PH = "ff62763f-d60a-9855-890b-0c96f8f8cd98"
+  const val BAKED_LEFTLEG_PH = "8e915e25-31d1-cc95-ae08-d58a47488251"
+  const val BAKED_AUX1_PH = "9742065b-19b5-297c-858a-29711d539043"
+  const val BAKED_AUX2_PH = "03642e83-2bd1-4eb9-34b4-4c47ed586d2d"
+  const val BAKED_AUX3_PH = "edd51b77-fc10-ce7a-4b3d-011dfc349e4f"
+  private val BAKED_PLACEHOLDERS = setOf(
+    BAKED_HEAD_PH, BAKED_UPPER_PH, BAKED_LOWER_PH, BAKED_EYES_PH, BAKED_SKIRT_PH,
+    BAKED_HAIR_PH, BAKED_LEFTARM_PH, BAKED_LEFTLEG_PH, BAKED_AUX1_PH, BAKED_AUX2_PH, BAKED_AUX3_PH
+  )
+  fun isBakedPlaceholder(uuid: String): Boolean {
+    if (uuid.isBlank()) return false
+    return BAKED_PLACEHOLDERS.contains(uuid.trim().lowercase())
+  }
+
   @Volatile var avatarId: String = ""
     private set
   @Volatile var isTrial: Boolean = false
@@ -36,26 +61,98 @@ object AvatarAppearanceState {
     private set
   @Volatile private var faces: List<String> = emptyList()
   @Volatile private var attachments: List<Attachment> = emptyList()
+  // 7.79: appearances por agente (UUID en minúsculas -> caras). El singleton
+  // (faces/avatarId/...) solo refleja el avatar PROPIO; antes la última
+  // appearance de CUALQUIER avatar sobrescribía las baked del más cercano.
+  private val facesByAgent = HashMap<String, List<String>>()
 
   data class Attachment(val id: String, val point: Int)
 
+  // Textura utilizable de una cara del avatar PROPIO (singleton). Un
+  // placeholder IMG_USE_BAKED_* NO es una textura: devuelve "" (sin textura,
+  // blanco) en lugar de la imagen azul BAKED_*.
   fun texture(face: Int): String {
+    if (face < 0) return ""
+    val list = faces
+    val id = if (face < list.size) list[face] else ""
+    if (isBakedPlaceholder(id)) return ""
+    return id
+  }
+
+  // Valor crudo de la cara (sin filtrar placeholders): para diagnóstico.
+  fun textureRaw(face: Int): String {
     if (face < 0) return ""
     val list = faces
     return if (face < list.size) list[face] else ""
   }
 
-  fun textures(): List<String> = faces
+  // Textura baked de UN agente concreto (para dibujar cada avatar con su
+  // propia appearance). "" si no hay appearance de ese agente o la cara es
+  // un placeholder.
+  fun textureFor(agentUuid: String, face: Int): String {
+    if (face < 0 || agentUuid.isBlank()) return ""
+    val list = try { synchronized(facesByAgent) { facesByAgent[agentUuid.trim().lowercase()] } } catch(_: Throwable) { null } ?: return ""
+    val id = if (face < list.size) list[face] else ""
+    if (isBakedPlaceholder(id)) return ""
+    return id
+  }
+
+  // Todas las texturas pedibles: unión de las caras de TODOS los agentes
+  // conocidos (para pedir las baked de cada avatar dibujado), sin
+  // placeholders, vacíos ni UUID nulo. Antes solo devolvía las del
+  // singleton (las del último avatar que envió su appearance).
+  fun textures(): List<String> {
+    return try {
+      val all = ArrayList<String>()
+      synchronized(facesByAgent) { for (l in facesByAgent.values) all.addAll(l) }
+      all.addAll(faces)
+      all.filter { it.isNotBlank() && it != NULL_UUID && !isBakedPlaceholder(it) }.distinct()
+    } catch(_: Throwable) { faces }
+  }
   fun attachmentList(): List<Attachment> = attachments
 
   fun status(): String {
     val nonEmpty = faces.count { it.isNotEmpty() && it != NULL_UUID }
+    val ph = placeholderFaces()
     return "AVATAR-APP id=" + avatarId.take(8) +
       " appearance=" + appearanceVersion +
       " cof=" + cofVersion +
       " visual=" + visualParams.size +
       " tex=" + nonEmpty +
       " attach=" + attachments.size +
+      " rx=" + if (lastRxMs == 0L) "-" else (System.currentTimeMillis() - lastRxMs).toString() + "ms" +
+      (if (ph.isEmpty()) "" else " bakedPh=" + ph.joinToString(","))
+  }
+
+  // Nombres de los canales baked cuya cara es un placeholder IMG_USE_BAKED_*.
+  fun placeholderFaces(): List<String> {
+    val out = ArrayList<String>()
+    fun chk(face: Int, name: String) {
+      if (isBakedPlaceholder(textureRaw(face))) out.add(name)
+    }
+    chk(TEX_HEAD_BAKED, "head")
+    chk(TEX_UPPER_BAKED, "upper")
+    chk(TEX_LOWER_BAKED, "lower")
+    chk(TEX_EYES_BAKED, "eyes")
+    chk(TEX_SKIRT_BAKED, "skirt")
+    chk(TEX_HAIR_BAKED, "hair")
+    return out
+  }
+
+  // Línea de diagnóstico: UUID baked del avatar propio (8 primeros) + (ph)
+  // si son placeholders IMG_USE_BAKED_*.
+  fun bakedLine(): String {
+    fun s(face: Int): String {
+      val id = textureRaw(face)
+      if (id.isEmpty()) return "-"
+      return id.take(8) + (if (isBakedPlaceholder(id)) "(ph)" else "")
+    }
+    return "AVATAR-APP id=" + avatarId.take(8) +
+      " head=" + s(TEX_HEAD_BAKED) +
+      " upper=" + s(TEX_UPPER_BAKED) +
+      " lower=" + s(TEX_LOWER_BAKED) +
+      " eyes=" + s(TEX_EYES_BAKED) +
+      " tex=" + faces.count { it.isNotEmpty() && it != NULL_UUID } +
       " rx=" + if (lastRxMs == 0L) "-" else (System.currentTimeMillis() - lastRxMs).toString() + "ms"
   }
 
@@ -136,6 +233,24 @@ object AvatarAppearanceState {
         }
       }
 
+      val parsedFaces = parseTextureEntryIds(te)
+      // 7.79: guardar la appearance de CADA agente por separado (clave: su
+      // UUID), para dibujar cada avatar con sus propias baked.
+      try {
+        synchronized(facesByAgent) {
+          if (facesByAgent.size > 64) facesByAgent.clear()
+          facesByAgent[id.trim().lowercase()] = parsedFaces
+        }
+      } catch(_: Throwable) {}
+      // ...y solo reflejar en el singleton la del avatar PROPIO. Antes la
+      // última appearance de cualquier avatar sobrescribía las baked del
+      // avatar propio/cercano (y sus placeholders IMG_USE_BAKED_* se
+      // aplicaban como texturas normales: la "textura bake").
+      val ownId = try { LoginManager.Session.agentId } catch(_: Throwable) { "" }
+      val isOwn = ownId.isBlank() || id.equals(ownId, ignoreCase = true)
+      if (!isOwn) {
+        return "AVATAR-APP otro id=" + id.take(8) + " (guardado, no es el propio)"
+      }
       avatarId = id
       isTrial = trial
       visualParams = vp
@@ -146,7 +261,7 @@ object AvatarAppearanceState {
       hoverY = hy
       hoverZ = hz
       textureEntryLength = teLen
-      faces = parseTextureEntryIds(te)
+      faces = parsedFaces
       attachments = att
       lastRxMs = System.currentTimeMillis()
       status()
