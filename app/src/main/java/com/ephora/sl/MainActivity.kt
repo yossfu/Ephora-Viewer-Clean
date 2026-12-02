@@ -240,7 +240,9 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
-    // 7.80: palanca flotante -> path analógico existente (setJoystick).
+    // 7.81: palanca FIJA (antes flotante) -> path analógico existente (setJoystick).
+    // La base vive siempre en el mismo sitio (centro de su zona 160x160 dp,
+    // abajo a la izquierda); ya no aparece/desaparece ni se corta en vertical.
     // Las 4 flechas fijas ya no existen.
     try {
       val joy = findViewById<JoystickView>(R.id.joystickView)
@@ -366,7 +368,7 @@ class MainActivity : ComponentActivity() {
     }
     fun buildReport(): String {
       val df = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
-      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+udpHsLatch+"\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\n---movimiento---\n"+movRing.joinToString("\n")+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\n"+AvatarAppearanceState.bakedLine()+" | "+(try { renderer3d?.sunState() ?: "sin-3d" } catch(_: Throwable) { "sin-3d" })+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" view3d="+vis(view3d)+" panel="+(try { panelHost?.currentId() ?: "-" } catch(_: Throwable) { "?" })+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+"(q="+PrimDecoder.nTerseQ+" f="+PrimDecoder.nTerseF+") comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
+      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+udpHsLatch+"\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\n"+AgentLoop.coarseRateLine()+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\n---movimiento---\n"+movRing.joinToString("\n")+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\n"+AvatarAppearanceState.bakedLine()+" | "+(try { renderer3d?.sunState() ?: "sin-3d" } catch(_: Throwable) { "sin-3d" })+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" view3d="+vis(view3d)+" panel="+(try { panelHost?.currentId() ?: "-" } catch(_: Throwable) { "?" })+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+"(q="+PrimDecoder.nTerseQ+" f="+PrimDecoder.nTerseF+") comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
     }
     fun snapSession(): StreamBridge.SessionSnap? {
       return try {
@@ -412,7 +414,14 @@ class MainActivity : ComponentActivity() {
         try { lastUdp = UdpCircuit.handshakeOnce(); noteHs(lastUdp) } catch(_: Throwable) {}
         try {
           val ls = EphoraService.loopScope(scope)
-          try { AgentLoop.start(ls) } catch(_: Throwable) {}
+          // 7.81 C5: el cuerpo arranca mirando hacia la cámara (sin giro de 180° tras el TP).
+          try { AgentLoop.avatarYaw = AgentLoop.cameraYaw } catch(_: Throwable) {}
+          // 7.81 C8: sin handshake el sim no aceptó el circuito; no arrancar el loop.
+          if (lastUdp.contains("handshake=si")) {
+            try { AgentLoop.start(ls) } catch(_: Throwable) {}
+          } else {
+            try { lastUdp = (lastUdp + "\nTP-REENTRY sin-handshake: loop no arrancado").takeLast(12000) } catch(_: Throwable) {}
+          }
           try { lastUdp = (lastUdp + "\n" + EventQueue.EQLoop.start(CapsManager.lastEqUrl, ls)).takeLast(12000) } catch(_: Throwable) {}
         } catch(_: Throwable) {}
         try { lastUdp = (lastUdp + "\nTP-REENTRY-OK").takeLast(12000) } catch(_: Throwable) {}
@@ -904,7 +913,13 @@ class MainActivity : ComponentActivity() {
             lastUdp = UdpCircuit.handshakeOnce(); noteHs(lastUdp); refreshConsole()
             AgentLoop.onTick = { line -> scope.launch { udpLog(line) } }
             EventQueue.EQLoop.onTick = { line -> scope.launch { udpLog(line) } }
-            AgentLoop.start(scope)
+            // 7.81 C8: sin handshake el sim no aceptó el circuito; no arrancar el loop.
+            if (lastUdp.contains("handshake=si")) {
+              AgentLoop.start(scope)
+            } else {
+              lastUdp = lastUdp + "\nUDP-BTN sin-handshake: loop no arrancado"
+              refreshConsole()
+            }
             var eqUrl = CapsManager.lastEqUrl
             if (eqUrl.isBlank() && LoginManager.Session.seedCap.isNotBlank()) {
               udpLog(CapsManager.fetchSeed(LoginManager.Session.seedCap))

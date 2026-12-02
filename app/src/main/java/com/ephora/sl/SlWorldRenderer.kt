@@ -85,6 +85,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   private var drawCount = 0
   private var touchCount = 0L
   private var lastTouch = 0L
+  private var lastDragMs = 0L    // 7.81 C6: último arrastre/pellizco de cámara
   private var lastFrame = 0L
   @Volatile private var firstFrameLatencyMs = -1L
   @Volatile private var glSurfaceCreated = false
@@ -241,6 +242,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         else if (e.actionMasked == MotionEvent.ACTION_MOVE && downSpan > 0f) {
           orbitDistance = (orbitDistance * (downSpan / span.coerceAtLeast(1f))).coerceIn(3.0, 180.0)
           downSpan = span
+          lastDragMs = now
         }
       } else when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
@@ -249,6 +251,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
           orbitYaw += dx * 0.006
           orbitPitch = (orbitPitch + dy * 0.004).coerceIn(-1.15, 1.15)
           downX = e.x; downY = e.y
+          lastDragMs = now
         }
         MotionEvent.ACTION_UP -> if (now - lastTap < 350L) recenter()
       }
@@ -315,6 +318,21 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       val objects = AgentLoop.objetos
       val p = AgentLoop.px - 128.0; val q = AgentLoop.pz; val r = -(AgentLoop.py - 128.0)
       targetX = p; targetY = q; targetZ = r
+      // 7.81 C6: cámara follow estilo Genshin: con movimiento activo y sin
+      // haber arrastrado la cámara en >1.5 s, la órbita tiende a quedar
+      // detrás del avatar (orbitYaw -> PI - avatarYaw). Cualquier arrastre
+      // pone lastDragMs=ahora y cancela el follow hasta reanudar el movimiento.
+      try {
+        if (AgentLoop.lastMovementFlags != 0 && lastFrame > 0L) {
+          val nowF = SystemClock.elapsedRealtime()
+          if (nowF - lastDragMs > 1500L) {
+            val target = Math.PI - AgentLoop.avatarYaw.toDouble()
+            val d = kotlin.math.atan2(kotlin.math.sin(target - orbitYaw), kotlin.math.cos(target - orbitYaw))
+            val dtF = ((nowF - lastFrame).coerceIn(0L, 500L)) / 1000.0
+            orbitYaw += d * (1.0 - kotlin.math.exp(-1.2 * dtF)).coerceIn(0.0, 1.0)
+          }
+        }
+      } catch(_: Throwable) {}
       val cp = cos(orbitPitch); val sp = sin(orbitPitch)
       val eyeX = targetX + cos(orbitYaw) * cp * orbitDistance
       val eyeY = targetY + sp * orbitDistance

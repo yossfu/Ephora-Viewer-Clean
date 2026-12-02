@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Apaisado (modo juego principal): controles algo más compactos. -->
-    <dimen name="joystick_zone_h">340dp</dimen>
+    <!-- Apaisado (modo juego principal): la palanca fija usa los mismos
+         tamaños que en vertical (zona 160 dp, base 56 dp): ya no hay
+         override de zona, para que no se corte en ninguna orientación. -->
     <dimen name="drawer_width">300dp</dimen>
 </resources>

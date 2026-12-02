@@ -9,15 +9,24 @@ import android.view.View
 import com.ephora.sl.R
 
 /**
- * Joystick flotante de la 7.80 (spec §4.3, modelo Genshin).
+ * Palanca FIJA de la 7.81 (sustituye a la flotante de la 7.80).
  *
- * No hay un joystick dibujado fijo: al tocar con el pulgar dentro de esta
- * zona (esquina inferior izquierda del mundo), el joystick aparece donde
- * cayó el pulgar (base circular translúcida + bola) y sigue al dedo; al
- * soltar, desaparece. La vista solo ocupa su zona: los toques fuera de
- * ella llegan al GLSurfaceView (cámara por arrastre, pellizcar, doble
- * toque para recentrar) sin interferencias, y el segundo dedo en la mitad
- * derecha sigue moviendo la cámara mientras el joystick está activo.
+ * La base vive SIEMPRE en el mismo sitio: el centro de esta vista, que el
+ * layout ancla abajo a la izquierda con márgenes seguros. No aparece ni
+ * desaparece: se dibuja siempre, con la bola en el centro en reposo.
+ *
+ * Tamaños (R.dimen.joystick_radius / joystick_knob, zona 160x160 dp):
+ * base 56 dp de radio (112 dp de diámetro), bola 24 dp de radio. En un
+ * POCO X4 Pro (unos 411 dp de ancho en vertical) la base ocupa ~27% del
+ * ancho, frente al 54% de la flotante (110 dp de radio). La zona mide
+ * 2 x (56 + 24) = 160 dp, así que la bola a máxima deflexión llega justo
+ * al borde de la vista y nunca se sale: nada se corta, ni en vertical
+ * ni en apaisado, se presione donde se presione dentro de la zona.
+ *
+ * La vista solo ocupa su zona (160x160 dp): los toques fuera de ella
+ * llegan al GLSurfaceView (cámara por arrastre, pellizcar, doble toque
+ * para recentrar) sin interferencias, y el segundo dedo no lo consume
+ * esta vista (la cámara sigue funcionando mientras se usa la palanca).
  *
  * Alimenta el path analógico que ya existe: AgentLoop.setJoystick(x, y).
  * Coordenadas de pantalla (x a la derecha, y hacia abajo): empujar arriba
@@ -35,17 +44,21 @@ class JoystickView @JvmOverloads constructor(
   var onEnd: (() -> Unit)? = null
 
   private var activePointer = -1
+  // Ancla FIJA: centro de la vista. Se fija en onSizeChanged (y se
+  // reasegura antes de dibujar o procesar toques, por si cambia el tamaño
+  // al girar sin recrear la activity).
   private var anchorX = 0f
   private var anchorY = 0f
+  private var anchorReady = false
   private var knobX = 0f
   private var knobY = 0f
   private var active = false
 
   private val baseRadius: Float by lazy {
-    try { resources.getDimension(R.dimen.joystick_radius) } catch (_: Throwable) { 110f * resources.displayMetrics.density }
+    try { resources.getDimension(R.dimen.joystick_radius) } catch (_: Throwable) { 56f * resources.displayMetrics.density }
   }
   private val knobRadius: Float by lazy {
-    try { resources.getDimension(R.dimen.joystick_knob) } catch (_: Throwable) { 48f * resources.displayMetrics.density }
+    try { resources.getDimension(R.dimen.joystick_knob) } catch (_: Throwable) { 24f * resources.displayMetrics.density }
   }
 
   private val paintBase = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -62,43 +75,72 @@ class JoystickView @JvmOverloads constructor(
     color = 0xAA22D3EE.toInt()
   }
 
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    // La base queda centrada en la vista; con la zona de 160 dp y radio
+    // 56 dp hay 24 dp de margen a cada lado, así que la base nunca toca
+    // el borde de la vista.
+    anchorX = w / 2f
+    anchorY = h / 2f
+    anchorReady = w > 0 && h > 0
+    if (!active) {
+      knobX = anchorX
+      knobY = anchorY
+    }
+  }
+
+  private fun ensureAnchor() {
+    if (!anchorReady && width > 0 && height > 0) {
+      anchorX = width / 2f
+      anchorY = height / 2f
+      anchorReady = true
+      if (!active) {
+        knobX = anchorX
+        knobY = anchorY
+      }
+    }
+  }
+
+  /** Mueve la bola hacia (x, y) de la vista, con deflexión limitada al radio de la base. */
+  private fun deflect(x: Float, y: Float) {
+    val dx = x - anchorX
+    val dy = y - anchorY
+    val len = kotlin.math.sqrt(dx * dx + dy * dy)
+    val cl = if (len > baseRadius) baseRadius / len else 1f
+    val cx = dx * cl
+    val cy = dy * cl
+    knobX = anchorX + cx
+    knobY = anchorY + cy
+    try { onMove?.invoke(cx / baseRadius, cy / baseRadius) } catch (_: Throwable) {}
+    invalidate()
+  }
+
   override fun onTouchEvent(e: MotionEvent): Boolean {
     try {
       when (e.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
-          // Solo el primer dedo dentro de esta zona ancla el joystick.
+          // Solo el primer dedo dentro de esta zona activa la palanca.
+          // El ancla NO se mueve: la bola sigue al dedo desde el centro fijo.
           if (active) return false
+          ensureAnchor()
           activePointer = e.getPointerId(0)
-          anchorX = e.getX(0)
-          anchorY = e.getY(0)
-          knobX = anchorX
-          knobY = anchorY
           active = true
-          invalidate()
+          deflect(e.getX(0), e.getY(0))
           return true
         }
         MotionEvent.ACTION_MOVE -> {
           if (!active) return false
           val idx = e.findPointerIndex(activePointer)
           if (idx < 0) return true
-          val dx = e.getX(idx) - anchorX
-          val dy = e.getY(idx) - anchorY
-          val len = kotlin.math.sqrt(dx * dx + dy * dy)
-          val cl = if (len > baseRadius) baseRadius / len else 1f
-          val cx = dx * cl
-          val cy = dy * cl
-          knobX = anchorX + cx
-          knobY = anchorY + cy
-          try { onMove?.invoke(cx / baseRadius, cy / baseRadius) } catch (_: Throwable) {}
-          invalidate()
+          deflect(e.getX(idx), e.getY(idx))
           return true
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
           if (!active) return false
-          val idx = e.findPointerIndex(activePointer)
-          if (idx < 0 && e.actionMasked == MotionEvent.ACTION_MOVE) return true
           active = false
           activePointer = -1
+          knobX = anchorX
+          knobY = anchorY
           try { onMove?.invoke(0f, 0f) } catch (_: Throwable) {}
           try { onEnd?.invoke() } catch (_: Throwable) {}
           invalidate()
@@ -116,7 +158,9 @@ class JoystickView @JvmOverloads constructor(
 
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
-    if (!active) return
+    // La palanca fija se dibuja SIEMPRE (en reposo, bola en el centro).
+    ensureAnchor()
+    if (!anchorReady) return
     try {
       canvas.drawCircle(anchorX, anchorY, baseRadius, paintBase)
       canvas.drawCircle(anchorX, anchorY, baseRadius, paintBaseEdge)

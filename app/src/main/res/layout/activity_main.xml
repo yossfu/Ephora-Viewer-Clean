@@ -193,7 +193,7 @@
                 android:layout_width="@dimen/joystick_zone_w"
                 android:layout_height="@dimen/joystick_zone_h"
                 android:layout_gravity="bottom|start"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="16dp"
                 android:layout_marginBottom="60dp" />
 
             <include

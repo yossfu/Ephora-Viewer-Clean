@@ -10,6 +10,8 @@ object UdpCircuit {
   var seq = 1
   @Volatile var sessionSock: DatagramSocket? = null
   @Volatile var sessionAddr: InetAddress? = null
+  // 7.81 C8: true solo si el último handshakeOnce recibió RegionHandshake.
+  @Volatile var handshakeOk = false
   fun ensureSessionSock(): DatagramSocket {
     var s = sessionSock
     if (s == null || s.isClosed) {
@@ -418,6 +420,7 @@ object UdpCircuit {
   }
 
   suspend fun handshakeOnce(): String = withContext(Dispatchers.IO) {
+    handshakeOk = false
     val s = LoginManager.Session
     if (s.agentId.isBlank() || s.sessionId.isBlank()) return@withContext "UDP FAIL sin sesion: haz LOGIN primero"
     if (s.simIp.isBlank() || s.simPort == 0 || s.circuitCode == 0) return@withContext "UDP FAIL faltan campos sim=" + s.simIp + " sim_port=" + s.simPort + " circuit_fin=" + s.circuitCode.toString().takeLast(4)
@@ -496,6 +499,7 @@ object UdpCircuit {
           try { val th = agentThrottle(s.agentId, s.sessionId, s.circuitCode); send(th); thrHs = true; thrHsHex = txHex("AgentThrottle-entrada-hs", lastSeq(), th) } catch(_: Throwable) {}
           try { det.append(thrHsHex + " preset=500 total=512000Bps | ") } catch(_: Throwable) {}
         }
+        handshakeOk = gotHs
         "UDP dest=" + dest + " tx=" + txN + " rx=" + rxN + " handshake=" + (if (gotHs) "si" else "no") + " msg=" + gotName + " reply=" + (if (replied) "si" else "no") + " complete=" + (if (complete) "si" else "no") + " mv=" + (if (gotMv) "si" else "no") + " thrhs=" + (if (thrHs) "si" else "no") + " acks=" + acks + " circuit_fin=" + cfin + " hex=" + lastHex + " [" + det.toString().take(1400) + "]"
       } finally { try { sock.soTimeout = 15 } catch(_: Throwable) {} }
     } catch(e: Throwable) { "UDP dest=" + dest + " circuit_fin=" + cfin + " FAIL " + LoginManager.errText(e, "").take(400) }

@@ -16,6 +16,18 @@ object AgentLoop {
   @Volatile var joystickX = 0f
   @Volatile var joystickY = 0f
   @Volatile var cameraYaw = 0f
+  // 7.81 C5: modelo Genshin — yaw suavizado del cuerpo (rad, (-π,π]).
+  @Volatile var avatarYaw = 0f
+  @Volatile var lastAvatarYawUpdateMs = 0L
+  const val AVATAR_TURN_RATE = 8.38f    // 480°/s de giro máximo del cuerpo
+  // 7.81 C3/C9: diagnóstico de CoarseLocationUpdate.
+  @Volatile var lastCoarseMs = 0L
+  var coarseDtMs = 0L
+  var lastSinCoarseLogMs = 0L
+  // 7.81 C5/C7: estado del modelo Genshin y del nudge.
+  var seatedCached = false
+  var lastSeatedCheckMs = 0L
+  var nudgePending = false
 
   // Server-authoritative position. px/py/pz remain the smooth predicted/render
   // position between the simulator's coarse (1 m) corrections.
@@ -493,6 +505,12 @@ object AgentLoop {
       val n = payload[0].toInt() and 0xFF
       if (n <= 0 || n > 64) return
       if (payload.size < 1 + n * 3 + 4 + 1) return
+      // 7.81 C3: marca de tiempo de la muestra coarse (para C2 y COARSE-RATE).
+      try {
+        val nowC = System.currentTimeMillis()
+        coarseDtMs = if (lastCoarseMs > 0L) nowC - lastCoarseMs else 0L
+        lastCoarseMs = nowC
+      } catch(_: Throwable) {}
       var best = Double.MAX_VALUE
       var o = 1
       val pts = ArrayList<Triple<Double,Double,Double>>(n)
@@ -575,24 +593,67 @@ object AgentLoop {
 
   private fun hasActiveMovement(flags: Int): Boolean = (flags and 0x0F) != 0
 
+  private fun wrapPi(a: Double): Double = Math.atan2(Math.sin(a), Math.cos(a))
+
+  // 7.81 C5: flags reconstruidos en espacio del avatar (el sim interpreta
+  // AT_POS respecto a BodyRotation, no respecto a la cámara).
+  private fun avatarSpaceFlags(dirX: Double, dirY: Double, mag: Double): Int {
+    val af = kotlin.math.cos(avatarYaw.toDouble())
+    val as_ = kotlin.math.sin(avatarYaw.toDouble())
+    val fwd = dirX * af + dirY * as_
+    val rgt = dirX * as_ - dirY * af
+    var fAv = 0
+    if (fwd > 0.18) fAv = fAv or 0x1
+    else if (fwd < -0.18) fAv = fAv or 0x2
+    if (rgt > 0.18) fAv = fAv or 0x8
+    else if (rgt < -0.18) fAv = fAv or 0x4
+    if (mag > 0.82 || runToggle) fAv = fAv or 0x400 or 0x800
+    fAv = fAv or (controlFlags and 0x10)
+    return fAv
+  }
+
+  // 7.81 C7: bits nudge del visor oficial (AGENT_CONTROL_NUDGE_*).
+  private fun nudgeBits(fMove: Int): Int {
+    var n = 0
+    if ((fMove and 0x1) != 0) n = n or 0x80000
+    if ((fMove and 0x2) != 0) n = n or 0x100000
+    if ((fMove and 0x4) != 0) n = n or 0x200000
+    if ((fMove and 0x8) != 0) n = n or 0x400000
+    return n
+  }
+
+  // 7.81 C3: tasa de llegada del CoarseLocationUpdate (no documentada: se mide).
+  fun coarseRateLine(): String {
+    try {
+      val ago = if (lastCoarseMs > 0L) System.currentTimeMillis() - lastCoarseMs else -1L
+      return "COARSE-RATE n=" + coarseN + " dtMs=" + coarseDtMs + " ultimo-hace=" + ago + "ms"
+    } catch(_: Throwable) { return "COARSE-RATE error" }
+  }
+
   private fun reconcilePredicted(dt: Double) {
     try {
       if (!serverPositionValid) return
       val ex = serverPx - px
       val ey = serverPy - py
       val ez = serverPz - pz
+      val errXY = Math.sqrt(ex * ex + ey * ey)
       val err = Math.sqrt(ex * ex + ey * ey + ez * ez)
       if (!err.isFinite()) return
+      val moving = hasActiveMovement(lastMovementFlags)
+      val now = System.currentTimeMillis()
+
+      // 7.81 C2: con una muestra coarse vieja (>2 s) no se tira en
+      // movimiento: la posición del servidor está obsoleta.
+      if (moving && lastCoarseMs > 0L && now - lastCoarseMs > 2000L) return
 
       // CoarseLocationUpdate is deliberately low precision. Never snap the
       // rendered/camera position while the user is actively walking: a coarse
       // correction arriving late is exactly the rubber-band/latigazo symptom.
       if (err > 8.0) {
-        if (hasActiveMovement(lastMovementFlags)) {
+        if (moving) {
           val pull = (1.0 - Math.exp(-0.55 * dt)).coerceIn(0.0, 0.08)
           px += ex * pull
           py += ey * pull
-          pz += ez * pull
         } else {
           // When stationary, a large discrepancy is a real server correction
           // (teleport/collision/region transition), so snap once and recover.
@@ -603,18 +664,21 @@ object AgentLoop {
         return
       }
 
-      val gain = if (hasActiveMovement(lastMovementFlags)) 1.8 else 5.0
+      // 7.81 C2: ganancia suave en movimiento (0.5, τ=2 s) y solo XY: la z
+      // coarse tiene pasos de 4 m y no debe tirar de la cámara.
+      val gain = if (moving) 0.5 else 5.0
       val alpha = (1.0 - Math.exp(-gain * dt)).coerceIn(0.0, 1.0)
       px += ex * alpha
       py += ey * alpha
-      pz += ez * alpha
+      if (!moving) pz += ez * alpha
 
-      val now = System.currentTimeMillis()
-      if (err > 1.5 && now - lastReconcileLogMs > 5000L) {
+      val errLog = if (moving) errXY else err
+      if (errLog > 1.5 && now - lastReconcileLogMs > 5000L) {
         lastReconcileLogMs = now
         try {
           onTick?.invoke(
-            "POS-RECON err=" + "%.2f".format(err) +
+            "POS-RECON err=" + "%.2f".format(errLog) +
+              " ez=" + "%.2f".format(ez) +
               " server=" + "%.1f,%.1f,%.1f".format(serverPx,serverPy,serverPz) +
               " predicted=" + posStr()
           )
@@ -824,6 +888,9 @@ object AgentLoop {
     if (running) return
     val s = LoginManager.Session
     if (s.agentId.isBlank() || s.simIp.isBlank() || s.simPort == 0) return
+    // 7.81 C8: defensa en profundidad — sin handshake el sim no aceptó el
+    // circuito; arrancar el loop dejaría al avatar congelado sin explicación.
+    if (!UdpCircuit.handshakeOk) { try { onTick?.invoke("LOOP-NO-ARRANCA sin-handshake") } catch(_: Throwable) {}; return }
     running = true
     try { ImageAssets.resetSession() } catch(_: Throwable) {}
     try { TexFetch.reset() } catch(_: Throwable) {}
@@ -849,6 +916,10 @@ object AgentLoop {
       serverPz = pz
       serverPositionValid = false
       lastMovementFlags = 0
+      // 7.81 C5: el cuerpo arranca mirando hacia la cámara (sin giro de 180°).
+      try { avatarYaw = cameraYaw } catch(_: Throwable) {}
+      try { nudgePending = false } catch(_: Throwable) {}
+      try { seatedCached = false; lastSeatedCheckMs = 0L } catch(_: Throwable) {}
     } catch(_: Throwable) {}
     try { PrimDecoder.onTexLine = { tl -> try { onTick?.invoke(tl) } catch(_: Throwable) {} } } catch(_: Throwable) {}
     job = scope.launch(Dispatchers.IO) {
@@ -891,44 +962,74 @@ object AgentLoop {
           }
           val moveX = if (kotlin.math.abs(joystickX) > 0.01f || kotlin.math.abs(joystickY) > 0.01f) joystickX else buttonX
           val moveY = if (kotlin.math.abs(joystickX) > 0.01f || kotlin.math.abs(joystickY) > 0.01f) joystickY else buttonY
+          // 7.81 C5: dirección deseada en el mundo (D) desde la entrada de
+          // cámara: forward = -moveY, strafe = -moveX (signos de 7.78).
+          val forward = -moveY.toDouble()
+          val strafe = -moveX.toDouble()
+          val cy = kotlin.math.cos(cameraYaw.toDouble())
+          val sy = kotlin.math.sin(cameraYaw.toDouble())
+          val dirX = cy*forward - sy*strafe
+          val dirY = sy*forward + cy*strafe
+          val mag = kotlin.math.sqrt((moveX*moveX + moveY*moveY).toDouble()).coerceAtMost(1.0)
+          // 7.81 C5: ¿sentado? Se revisa como mucho 1 vez/s; sentado no se
+          // aplica el modelo Genshin (bodyYaw=cameraYaw, como hoy).
+          if (now - lastSeatedCheckMs >= 1000L) {
+            lastSeatedCheckMs = now
+            seatedCached = try { val av = ownAvatar(); av != null && av.parentKnown && av.parentId != 0L } catch(_: Throwable) { false }
+          }
+          val seated = seatedCached
+          // 7.81 C5: giro suave del cuerpo hacia la dirección deseada.
+          if (!seated && mag > 0.05) {
+            val targetYaw = kotlin.math.atan2(dirY, dirX)
+            val delta = wrapPi(targetYaw - avatarYaw.toDouble())
+            val maxStep = AVATAR_TURN_RATE.toDouble() * dt
+            avatarYaw = wrapPi(avatarYaw.toDouble() + delta.coerceIn(-maxStep, maxStep)).toFloat()
+            try { lastAvatarYawUpdateMs = now } catch(_: Throwable) {}
+          }
+          // 7.81 C5: flags en espacio del avatar; sentado van los de cámara.
+          val fMove = if (seated) f else avatarSpaceFlags(dirX, dirY, mag)
+          val bodyYaw = if (seated) cameraYaw else avatarYaw
+          // 7.81 C7: el nudge se arma al arrancar el burst y se consume en
+          // el primer AgentUpdate que salga (el envío va a 10 Hz y el tick
+          // a 50 Hz: comprobar !movOn en el envío casi nunca dispararía).
+          if (hasActiveMovement(fMove) && !movOn) nudgePending = true
           if (now - lastAuSend >= 100L) {
             lastAuSend = now
           try {
+            var fSend = fMove
+            if (nudgePending && hasActiveMovement(fMove)) {
+              fSend = fMove or nudgeBits(fMove)
+              nudgePending = false
+            }
             val cv = camVec
-            val b = UdpCircuit.agentUpdate(s.agentId, s.sessionId, f, cv[0], cv[1], cv[2], lastFarSent, cameraYaw, cameraYaw, cv[3], cv[4], cv[5], cv[6], cv[7], cv[8], cv[9], cv[10], cv[11])
+            val b = UdpCircuit.agentUpdate(s.agentId, s.sessionId, fSend, cv[0], cv[1], cv[2], lastFarSent, bodyYaw, cameraYaw, cv[3], cv[4], cv[5], cv[6], cv[7], cv[8], cv[9], cv[10], cv[11])
             sock.send(DatagramPacket(b, b.size, addr, s.simPort))
             tx++
             val hx = UdpCircuit.txHex("AgentUpdate", UdpCircuit.lastSeq(), b)
-            if (f != 0 && !movOn) { try { onTick?.invoke(hx) } catch(_: Throwable) {} }
+            if (fSend != 0 && !movOn) { try { onTick?.invoke(hx) } catch(_: Throwable) {} }
             // El TX-HEX se trunca a 64 B y los ControlFlags van al final del
             // paquete (offset 110-113 de 115 B), así que nunca se ven ahí.
             // Esta línea confirma la longitud real y los flags enviados.
-            if (f != 0 && !movOn) { try { onTick?.invoke("AU-ENVIA len=" + UdpCircuit.lastAuPayloadLen + " flags=" + f) } catch(_: Throwable) {} }
-            if (f != 0 || now - t0 >= 10000) lastAuHex = hx
+            // 7.81 C4: camYaw en grados, para leer el test del yaw sin cuentas.
+            if (fSend != 0 && !movOn) { try { onTick?.invoke("AU-ENVIA len=" + UdpCircuit.lastAuPayloadLen + " flags=" + fSend + " camYaw=" + "%.0f".format(Math.toDegrees(cameraYaw.toDouble()))) } catch(_: Throwable) {} }
+            if (fSend != 0 || now - t0 >= 10000) lastAuHex = hx
           } catch(_: Throwable) {}
           }
-          if (hasActiveMovement(f)) {
-            if (!movOn) { movOn = true; movFlags = f; sx = px; sy = py; sz = pz }
-            lastMovementFlags = f
-            val mag = kotlin.math.sqrt((moveX*moveX + moveY*moveY).toDouble()).coerceAtMost(1.0)
+          if (hasActiveMovement(fMove)) {
+            if (!movOn) { movOn = true; movFlags = fMove; sx = px; sy = py; sz = pz }
+            lastMovementFlags = fMove
             if (mag > 0.05) {
-              // Caminar 3.2 m/s, correr 4.32 m/s: la predicción sigue al
-              // toggle de correr, no a la magnitud (con botones mag es
-              // siempre 1.0 y la predicción corría mientras el servidor
-              // caminaba: POS-RECON err 3.11). Si se cablea el joystick
-              // analógico, la velocidad debe seguir también a sus flags
-              // FAST (0x400/0x800), no solo a runToggle.
-              val speed = 3.2 * (if (runToggle) 1.35 else 1.0) * dt
-              val forward = -moveY.toDouble()
-              val strafe = -moveX.toDouble()
-              val cy = kotlin.math.cos(cameraYaw.toDouble())
-              val sy = kotlin.math.sin(cameraYaw.toDouble())
-              px += (cy*forward - sy*strafe) * speed
-              py += (sy*forward + cy*strafe) * speed
+              // 7.81 C1: velocidad real del sim derivada de los flags FAST
+              // enviados: caminar 3.20 m/s, correr 5.13 m/s (wiki).
+              val fast = (fMove and 0x400) != 0 || (fMove and 0x800) != 0
+              val speed = (if (fast) 5.13 else 3.2) * dt
+              px += dirX * speed
+              py += dirY * speed
             }
           } else if (movOn) {
             movOn = false
             lastMovementFlags = 0
+            nudgePending = false
             try { onTick?.invoke("MOV flags=" + movFlags + " pos=" + "%.1f,%.1f,%.1f".format(sx, sy, sz) + "->" + posStr() + " coarse=" + (if (coarseSeen) "si" else "no")) } catch(_: Throwable) {}
           }
           reconcilePredicted(dt)
@@ -1025,6 +1126,13 @@ object AgentLoop {
             t0 = now
             lastTick = "tick10s tx=" + tx
             try { onTick?.invoke("AU tx=" + tx) } catch(_: Throwable) {}
+            // 7.81 C9: aviso si el sim deja de mandar CoarseLocationUpdate.
+            try {
+              if (running && coarseSeen && lastCoarseMs > 0L && now - lastCoarseMs > 15000L && now - lastSinCoarseLogMs >= 30000L) {
+                lastSinCoarseLogMs = now
+                onTick?.invoke("SIN-COARSE 15s: el sim no manda CoarseLocationUpdate")
+              }
+            } catch(_: Throwable) {}
             try { if (now - throttleLastMs > 90000L) sendThrottle("refresco") } catch(_: Throwable) {}
             try { if (imgRxCount > 0 || rxDescartados > 0) onTick?.invoke("IMAGE-RX-N n=" + imgRxCount + " RX-DESCARTADOS n=" + rxDescartados) } catch(_: Throwable) {}
             try {
