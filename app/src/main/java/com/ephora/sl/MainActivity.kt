@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
     val joy3dB = findViewById<Button>(R.id.joy3dB)
     val joy3dL = findViewById<Button>(R.id.joy3dL)
     val joy3dR = findViewById<Button>(R.id.joy3dR)
+    val btnRun = findViewById<Button>(R.id.btnRun)
+    val btnJump = findViewById<Button>(R.id.btnJump)
     // Register the renderer while the GLSurfaceView is still hidden. If setRenderer()
     // runs only after revealing this SurfaceView, Android may deliver surfaceCreated
     // before GLSurfaceView has a GLThread to receive it; a later activity resume then
@@ -195,7 +197,23 @@ class MainActivity : ComponentActivity() {
       }
     }
     hold(joy3dF, 1); hold(joy3dB, 2); hold(joy3dL, 4); hold(joy3dR, 8)
+    // Saltar: mismo mecanismo hold() que la palanca, bit UP_POS (0x10)
+    // mientras se mantiene pulsado; el sim hace el resto (sin animación
+    // ni física de salto en el cliente).
+    hold(btnJump, 0x10)
+    // Correr: toggle que se ve hundido (fondo cian + texto oscuro)
+    // cuando está encendido, con texto ON/OFF.
+    btnRun.setOnClickListener {
+      AgentLoop.runToggle = !AgentLoop.runToggle
+      val on = AgentLoop.runToggle
+      btnRun.text = if (on) "ON" else "OFF"
+      btnRun.isSelected = on
+      try { btnRun.setTextColor(if (on) 0xFF0B1020.toInt() else 0xFF22D3EE.toInt()) } catch(_: Throwable) {}
+    }
     val chatRing = mutableListOf<String>()
+    // Anillo propio de 20 líneas de movimiento: el flood de texturas
+    // expulsaba AU-ENVIA/MOV/POS-RECON del anillo general (12k chars).
+    val movRing = mutableListOf<String>()
     val chatLines = mutableListOf<String>()
     fun convName(id: String): String {
       if (id == "local") return "LOCAL"
@@ -295,7 +313,7 @@ class MainActivity : ComponentActivity() {
     }
     fun buildReport(): String {
       val df = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
-      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" mundo="+vis(mundo)+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+" comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
+      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\n---movimiento---\n"+movRing.joinToString("\n")+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" mundo="+vis(mundo)+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+" comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
     }
     fun snapSession(): StreamBridge.SessionSnap? {
       return try {
@@ -378,6 +396,12 @@ class MainActivity : ComponentActivity() {
     }
     fun udpLog(line: String) {
       lastUdp = (lastUdp + "\n" + line).takeLast(12000)
+      try {
+        if (line.startsWith("AU-ENVIA") || line.startsWith("MOV ") || line.startsWith("POS-RECON") || line.startsWith("CAM-INTERES") || line.startsWith("AVATAR-PROPIO")) {
+          movRing.add(line.take(200))
+          while (movRing.size > 20) movRing.removeAt(0)
+        }
+      } catch(_: Throwable) {}
       // Texture transport is scheduled centrally by AgentLoop/TexFetch.
       try {
         if (line.startsWith("TP-FINISH")) {

@@ -865,16 +865,21 @@ object PrimDecoder {
             val y = bb.getFloat(26).toDouble()
             val z = bb.getFloat(30).toDouble()
             var yw = Float.NaN
+            var qx = Float.NaN; var qy = Float.NaN; var qz = Float.NaN; var qw = Float.NaN
             if (len >= 60) {
-              val qx = u16f(bb.getShort(46).toInt() and 0xFFFF, -1f, 1f)
-              val qy = u16f(bb.getShort(48).toInt() and 0xFFFF, -1f, 1f)
-              val qz = u16f(bb.getShort(50).toInt() and 0xFFFF, -1f, 1f)
-              val qw = u16f(bb.getShort(52).toInt() and 0xFFFF, -1f, 1f)
+              qx = u16f(bb.getShort(46).toInt() and 0xFFFF, -1f, 1f)
+              qy = u16f(bb.getShort(48).toInt() and 0xFFFF, -1f, 1f)
+              qz = u16f(bb.getShort(50).toInt() and 0xFFFF, -1f, 1f)
+              qw = u16f(bb.getShort(52).toInt() and 0xFFFF, -1f, 1f)
               yw = yawQuat(qx, qy, qz, qw)
             }
             stashFirst(got, id, x, y, z)
             try { censoAdd(censoTerse, id) } catch (_: Throwable) {}
-            put(id, 47, x, y, z, Float.NaN, Float.NaN, Float.NaN, yw, now)
+            // La rotación venía decodificada pero no se pasaba a put():
+            // put() la reseteaba a identidad y los prims inclinados se
+            // veían deformados/estirados. Sin cuaternión en el paquete
+            // se pasa NaN y put() conserva la rotación anterior.
+            put(id, 47, x, y, z, Float.NaN, Float.NaN, Float.NaN, yw, now, rotX=qx, rotY=qy, rotZ=qz, rotW=qw)
             try { nTerseF++ } catch(_: Throwable) {}
           }
         } else {
@@ -883,16 +888,18 @@ object PrimDecoder {
             val y = bb.getFloat(10).toDouble()
             val z = bb.getFloat(14).toDouble()
             var yw = Float.NaN
+            var qx = Float.NaN; var qy = Float.NaN; var qz = Float.NaN; var qw = Float.NaN
             if (len >= 38) {
-              val qx = u16f(bb.getShort(30).toInt() and 0xFFFF, -1f, 1f)
-              val qy = u16f(bb.getShort(32).toInt() and 0xFFFF, -1f, 1f)
-              val qz = u16f(bb.getShort(34).toInt() and 0xFFFF, -1f, 1f)
-              val qw = u16f(bb.getShort(36).toInt() and 0xFFFF, -1f, 1f)
+              qx = u16f(bb.getShort(30).toInt() and 0xFFFF, -1f, 1f)
+              qy = u16f(bb.getShort(32).toInt() and 0xFFFF, -1f, 1f)
+              qz = u16f(bb.getShort(34).toInt() and 0xFFFF, -1f, 1f)
+              qw = u16f(bb.getShort(36).toInt() and 0xFFFF, -1f, 1f)
               yw = yawQuat(qx, qy, qz, qw)
             }
             stashFirst(got, id, x, y, z)
             try { censoAdd(censoTerse, id) } catch (_: Throwable) {}
-            put(id, -1, x, y, z, Float.NaN, Float.NaN, Float.NaN, yw, now)
+            // Igual que arriba: pasar la rotación decodificada a put().
+            put(id, -1, x, y, z, Float.NaN, Float.NaN, Float.NaN, yw, now, rotX=qx, rotY=qy, rotZ=qz, rotW=qw)
             try { nTerseF++ } catch(_: Throwable) {}
           }
         }

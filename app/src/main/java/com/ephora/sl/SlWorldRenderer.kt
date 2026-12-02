@@ -246,7 +246,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
         MotionEvent.ACTION_MOVE -> {
           val dx = e.x - downX; val dy = e.y - downY
-          orbitYaw -= dx * 0.006
+          orbitYaw += dx * 0.006
           orbitPitch = (orbitPitch + dy * 0.004).coerceIn(-1.15, 1.15)
           downX = e.x; downY = e.y
         }

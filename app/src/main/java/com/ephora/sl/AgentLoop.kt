@@ -12,6 +12,7 @@ object AgentLoop {
   var lastTick = ""
   var onTick: ((String) -> Unit)? = null
   @Volatile var controlFlags = 0
+  @Volatile var runToggle = false
   @Volatile var joystickX = 0f
   @Volatile var joystickY = 0f
   @Volatile var cameraYaw = 0f
@@ -268,9 +269,13 @@ object AgentLoop {
   }
   val imgReqSent = LinkedHashSet<String>()
   var imgRxCount = 0L
+  var imgRawLogN = 0L
   var rxDescartados = 0L
   val rxDescPorId = LinkedHashMap<String,Long>()
   val imgReqTime = LinkedHashMap<String,Long>()
+  // Primera vez que un asset hizo falta sin estar cubierto por HTTP; el
+  // rescate UDP solo actúa pasados 10 s sin llegada por HTTP.
+  val imgNeedTime = LinkedHashMap<String,Long>()
   val imgReqTry = LinkedHashMap<String,Int>()
   val imgDataOk = LinkedHashSet<String>()
   val imgSeen = LinkedHashSet<String>()
@@ -327,7 +332,12 @@ object AgentLoop {
       for (u in ids) {
         if (sent >= udpBudget - active) break
         try { java.util.UUID.fromString(u) } catch (_: Throwable) { continue }
-        if (ImageAssets.has(u)) continue
+        if (ImageAssets.has(u)) { imgNeedTime.remove(u); continue }
+        // HTTP-first: si HTTP ya la tiene en cola o en vuelo, no gastar UDP.
+        // UDP solo como rescate cuando el asset lleva >10 s sin llegar por HTTP.
+        if (TexFetch.isQueuedOrInFlight(u)) continue
+        val firstNeed = imgNeedTime.getOrPut(u) { now }
+        if (now - firstNeed < 10_000L) continue
 
         val last = imgReqTime[u] ?: 0L
         val known = imgReqSent.contains(u)
@@ -735,7 +745,10 @@ object AgentLoop {
       }
       if (mid == 9 || mid == 10 || mid == 86 || mid == 0xFFFF0056.toInt()) {
         try { imgRxCount++ } catch(_: Throwable) {}
-        try { onTick?.invoke("IMAGE-RAW mid=" + java.lang.Integer.toHexString(mid).uppercase() + " len=" + len) } catch(_: Throwable) {}
+        // Sin log por paquete: el flood IMAGE-RAW expulsaba del anillo las
+        // líneas de movimiento. Resumen cada 100 paquetes; el conteo fino
+        // sigue en IMAGE-RX-N cada 10 s.
+        try { imgRawLogN++; if (imgRawLogN % 100L == 0L) onTick?.invoke("IMAGE-RAW-N n=" + imgRawLogN) } catch(_: Throwable) {}
         try {
           val d = UdpCircuit.decode(buf, len)
           if (d != null) {
@@ -854,7 +867,10 @@ object AgentLoop {
           val now = System.currentTimeMillis()
           val dt = ((now - last).coerceIn(1L, 500L)) / 1000.0
           last = now
-          val f = joystickFlags() or controlFlags
+          var f = joystickFlags() or controlFlags
+          // Correr: con el toggle encendido, el servidor corre (FAST_AT /
+          // FAST_LEFT) y la predicción debe correr a la misma velocidad.
+          if (runToggle && hasActiveMovement(f)) f = f or 0x400 or 0x800
           lastFarSent = WorldRenderConfig.advanceFar(now)
           val buttonX = when {
             (f and 8) != 0 && (f and 4) == 0 -> 1f
@@ -889,9 +905,15 @@ object AgentLoop {
             lastMovementFlags = f
             val mag = kotlin.math.sqrt((moveX*moveX + moveY*moveY).toDouble()).coerceAtMost(1.0)
             if (mag > 0.05) {
-              val speed = 3.2 * (if (mag > 0.82) 1.35 else 1.0) * dt
+              // Caminar 3.2 m/s, correr 4.32 m/s: la predicción sigue al
+              // toggle de correr, no a la magnitud (con botones mag es
+              // siempre 1.0 y la predicción corría mientras el servidor
+              // caminaba: POS-RECON err 3.11). Si se cablea el joystick
+              // analógico, la velocidad debe seguir también a sus flags
+              // FAST (0x400/0x800), no solo a runToggle.
+              val speed = 3.2 * (if (runToggle) 1.35 else 1.0) * dt
               val forward = -moveY.toDouble()
-              val strafe = moveX.toDouble()
+              val strafe = -moveX.toDouble()
               val cy = kotlin.math.cos(cameraYaw.toDouble())
               val sy = kotlin.math.sin(cameraYaw.toDouble())
               px += (cy*forward - sy*strafe) * speed

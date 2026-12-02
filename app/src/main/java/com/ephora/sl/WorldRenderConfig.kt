@@ -14,7 +14,7 @@ object WorldRenderConfig {
   const val VISUAL_RADIUS_METERS = 128.0
   const val TEXTURE_IDS_WINDOW = 512
   const val TEXTURE_REQUESTS_PER_KICK = 48
-  const val UDP_TEXTURE_ACTIVE = 4
+  const val UDP_TEXTURE_ACTIVE = 2
   const val MESH_VISIBLE_WINDOW = 384
   const val OBJECT_PUBLISH_BUDGET = 1800
 

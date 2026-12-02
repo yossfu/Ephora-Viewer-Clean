@@ -46,6 +46,9 @@ object TexFetch {
   private val inFlight = ConcurrentHashMap.newKeySet<String>()
   private val retryAt = ConcurrentHashMap<String, Long>()
   private val notFound = ConcurrentHashMap.newKeySet<String>()
+  // HTTP 403 agotado: el asset no es accesible por HTTP en esta sesión
+  // (CDN lo deniega); no reintentarlo más, UDP es el único rescate.
+  private val forbidden = ConcurrentHashMap.newKeySet<String>()
   private val workers = ArrayList<Job>()
 
   @Volatile private var httpOk = 0L
@@ -81,6 +84,7 @@ object TexFetch {
   fun reset() {
     done = false
     notFound.clear()
+    forbidden.clear()
     retryAt.clear()
     queued.clear()
     queue.clear()
@@ -90,6 +94,12 @@ object TexFetch {
     httpFail = 0L
     http404 = 0L
     decodeAccepted = 0L
+  }
+
+  /** True si la textura está esperando o siendo descargada por HTTP. */
+  fun isQueuedOrInFlight(uuid: String): Boolean {
+    val u = uuid.lowercase()
+    return queued.contains(u) || inFlight.contains(u)
   }
 
   /**
@@ -102,14 +112,24 @@ object TexFetch {
     var added = 0
     val now = System.currentTimeMillis()
 
-    for (raw in ids.distinct()) {
-      if (added >= max || queue.size >= MAX_QUEUE) break
+    for ((idx, raw) in ids.distinct().withIndex()) {
+      if (added >= max) break
       val uuid = raw.lowercase()
       try { UUID.fromString(uuid) } catch (_: Throwable) { continue }
-      if (ImageAssets.has(uuid) || inFlight.contains(uuid) || queued.contains(uuid) || notFound.contains(uuid)) continue
+      if (ImageAssets.has(uuid) || inFlight.contains(uuid) || queued.contains(uuid) || notFound.contains(uuid) || forbidden.contains(uuid)) continue
       if ((retryAt[uuid] ?: 0L) > now) continue
+      // Prioridad por distancia: idx es la posición en la lista, que ya
+      // viene ordenada de cerca a lejos. Una textura cercana nueva debe
+      // adelantar a una lejana encolada; si la cola está llena, se expulsa
+      // la de menor prioridad en vez de descartar la nueva.
+      val prio = 1000 - idx
+      if (queue.size >= MAX_QUEUE) {
+        val worst = queue.minByOrNull { it.priority } ?: continue
+        if (worst.priority >= prio) continue
+        if (queue.remove(worst)) queued.remove(worst.uuid)
+      }
       if (queued.add(uuid)) {
-        queue.offer(Request(uuid, 1000 - added, now))
+        queue.offer(Request(uuid, prio, now))
         added++
       }
     }
@@ -135,11 +155,11 @@ object TexFetch {
     while (currentCoroutineContext().isActive) {
       val request = try { queue.take() } catch (_: InterruptedException) { continue }
       queued.remove(request.uuid)
-      if (ImageAssets.has(request.uuid) || notFound.contains(request.uuid)) continue
+      if (ImageAssets.has(request.uuid) || notFound.contains(request.uuid) || forbidden.contains(request.uuid)) continue
       inFlight.add(request.uuid)
       try {
         val ok = fetch(request)
-        if (!ok && !notFound.contains(request.uuid) && request.attempt < MAX_RETRIES) {
+        if (!ok && !notFound.contains(request.uuid) && !forbidden.contains(request.uuid) && request.attempt < MAX_RETRIES) {
           request.attempt++
           val backoff = 1500L * (1L shl (request.attempt - 1))
           retryAt[request.uuid] = System.currentTimeMillis() + backoff
@@ -150,7 +170,7 @@ object TexFetch {
       } catch (e: Throwable) {
         httpFail++
         lastError = e::class.java.simpleName + ":" + (e.message ?: "").take(120)
-        if (!notFound.contains(request.uuid) && request.attempt < MAX_RETRIES) {
+        if (!notFound.contains(request.uuid) && !forbidden.contains(request.uuid) && request.attempt < MAX_RETRIES) {
           request.attempt++
           delay(1500L * (1L shl (request.attempt - 1)))
           if (!ImageAssets.has(request.uuid) && queued.add(request.uuid)) queue.offer(request)
@@ -168,6 +188,7 @@ object TexFetch {
     // the ViewerAsset/CDN capability became stale after a region transition.
     // Reacquire caps once (bounded by CapsManager) and retry against fresh URLs.
     var refreshed = false
+    var saw403 = false
     while (true) {
       val bases = textureBaseUrls()
       if (bases.isEmpty()) return false
@@ -195,6 +216,7 @@ object TexFetch {
             !response.isSuccessful -> {
               httpFail++
               lastError = "HTTP" + response.code
+              if (response.code == 403) saw403 = true
               if (response.code == 403 && !refreshed) {
                 retryWithFreshCaps = true
               }
@@ -241,6 +263,12 @@ object TexFetch {
         val ok = CapsManager.refreshTextureCaps("HTTP403")
         if (ok) continue
       } catch (_: Throwable) {}
+    }
+    // 403 agotado: tras MAX_RETRIES intentos HTTP, el asset no es
+    // accesible por HTTP en esta sesión. No reencolarlo más; se loguea
+    // una sola vez (forbidden.add solo devuelve true la primera vez).
+    if (saw403 && request.attempt >= MAX_RETRIES && forbidden.add(request.uuid)) {
+      try { AgentLoop.onTick?.invoke("TEX-HTTP-403-PERMA id8=" + request.uuid.take(8)) } catch(_: Throwable) {}
     }
     return false
     }
