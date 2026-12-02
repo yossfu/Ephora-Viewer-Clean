@@ -171,7 +171,7 @@ class MainActivity : ComponentActivity() {
     val view3d = findViewById<View>(R.id.view3d)
     val surface3d = findViewById<GLSurfaceView>(R.id.surface3d)
     val btnRun = findViewById<Button>(R.id.btnRun)
-    val btnJump = findViewById<Button>(R.id.btnJump)
+    val btnJump = findViewById<ImageButton>(R.id.btnJump)
     // Register the renderer while the GLSurfaceView is still hidden. If setRenderer()
     // runs only after revealing this SurfaceView, Android may deliver surfaceCreated
     // before GLSurfaceView has a GLThread to receive it; a later activity resume then
@@ -231,7 +231,7 @@ class MainActivity : ComponentActivity() {
     variant.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, listOf("XML-A (agree 0)", "XML-B (agree 1 + id0)"))
     variant.setSelection(1)
     chkShow.setOnCheckedChangeListener { _, on -> pw.inputType = if (on) 144 else 129 }
-    fun hold(b: Button, bit: Int) {
+    fun hold(b: View, bit: Int) {
       b.setOnTouchListener { _, ev ->
         when (ev.action) {
           android.view.MotionEvent.ACTION_DOWN -> { AgentLoop.controlFlags = AgentLoop.controlFlags or bit; true }
