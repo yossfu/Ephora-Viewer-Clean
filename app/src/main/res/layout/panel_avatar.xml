@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Mi avatar (7.80, spec §7.6/§7.8 de referencia + drawer "Mi avatar"):
+     perfil propio con DATOS REALES: nombre del login
+     (LoginManager.Session.firstLast), posición (AgentLoop.px/py/pz) y
+     resumen de baked (AvatarAppearanceState.bakedLine()). Sin datos
+     inventados: el perfil completo llega próximamente. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/panel_bg"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/avatarName"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Sin sesión"
+        android:textSize="18sp"
+        android:textColor="#E8EDF7" />
+
+    <TextView
+        android:id="@+id/avatarPos"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="14sp"
+        android:textColor="#E8EDF7"
+        android:paddingTop="8dp" />
+
+    <TextView
+        android:id="@+id/avatarBaked"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textSize="13sp"
+        android:textColor="#9AA7BD"
+        android:background="@drawable/card_bg"
+        android:padding="10dp"
+        android:layout_marginTop="12dp" />
+
+    <TextView
+        android:id="@+id/avatarNote"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/avatar_profile_note"
+        android:textSize="13sp"
+        android:textColor="#9AA7BD"
+        android:paddingTop="12dp" />
+</LinearLayout>

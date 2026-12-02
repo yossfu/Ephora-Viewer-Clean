@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Mapa (7.80, spec §7.1): vista de mapa propia sobre la cuadrícula
+     de la región (0–256 m), punto propio y puntos cercanos (coarse, ya
+     parseado). El tap solo muestra coordenadas; el TP por toque llega en H3. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <com.ephora.sl.ui.panels.MapCanvas
+        android:id="@+id/mapCanvas"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#0E141E" />
+
+    <TextView
+        android:id="@+id/mapPos"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#E8EDF7"
+        android:textSize="14sp"
+        android:paddingTop="8dp" />
+
+    <TextView
+        android:id="@+id/mapNearby"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/map_nearby"
+        android:textColor="#9AA3B2"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingTop="8dp">
+
+        <Button
+            android:id="@+id/mapBtnCenter"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/map_center_me"
+            android:textSize="12sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/mapBtnHome"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/map_go_home"
+            android:textSize="12sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark"
+            android:layout_marginStart="6dp" />
+
+        <Button
+            android:id="@+id/mapBtnCoords"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/map_go_coords"
+            android:textSize="12sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark"
+            android:layout_marginStart="6dp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingTop="8dp">
+
+        <Button
+            android:id="@+id/mapBtnZoomOut"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:text="−"
+            android:textSize="20sp"
+            android:textColor="#22D3EE"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/mapBtnZoomIn"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:text="+"
+            android:textSize="20sp"
+            android:textColor="#22D3EE"
+            android:background="@drawable/btn_dark"
+            android:layout_marginStart="6dp" />
+
+        <TextView
+            android:id="@+id/mapTapCoords"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/map_tap_note"
+            android:textColor="#9AA3B2"
+            android:textSize="13sp"
+            android:paddingStart="10dp" />
+    </LinearLayout>
+
+</LinearLayout>

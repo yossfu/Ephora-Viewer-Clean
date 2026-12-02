@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Apaisado (modo juego principal): controles algo más compactos. -->
+    <dimen name="joystick_zone_h">340dp</dimen>
+    <dimen name="drawer_width">300dp</dimen>
+</resources>

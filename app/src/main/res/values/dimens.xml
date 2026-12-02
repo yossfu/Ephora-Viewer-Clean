@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="topbar_height">56dp</dimen>
+    <dimen name="topbar_icon">44dp</dimen>
+    <dimen name="drawer_width">300dp</dimen>
+    <dimen name="joystick_zone_w">300dp</dimen>
+    <dimen name="joystick_zone_h">380dp</dimen>
+    <dimen name="joystick_radius">110dp</dimen>
+    <dimen name="joystick_knob">48dp</dimen>
+    <dimen name="action_btn">56dp</dimen>
+    <dimen name="chat_bar_height">52dp</dimen>
+</resources>

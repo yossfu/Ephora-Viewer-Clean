@@ -7,9 +7,25 @@ import android.view.Gravity
 import android.opengl.GLSurfaceView
 import android.view.View
 import android.widget.*
+import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.drawerlayout.widget.DrawerLayout
+import com.ephora.sl.ui.JoystickView
+import com.ephora.sl.ui.LoadingScreen
+import com.ephora.sl.ui.PanelHost
+import com.ephora.sl.ui.TopBar
+import com.ephora.sl.ui.panels.AvatarPanel
+import com.ephora.sl.ui.panels.ChatPanel
+import com.ephora.sl.ui.panels.FriendsPanel
+import com.ephora.sl.ui.panels.GroupsPanel
+import com.ephora.sl.ui.panels.InventoryPanel
+import com.ephora.sl.ui.panels.LandmarksPanel
+import com.ephora.sl.ui.panels.MapPanel
+import com.ephora.sl.ui.panels.ObjectPanel
+import com.ephora.sl.ui.panels.OutfitsPanel
+import com.ephora.sl.ui.panels.SearchPanel
+import com.ephora.sl.ui.panels.SettingsPanel
 import kotlinx.coroutines.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -29,12 +45,22 @@ class MainActivity : ComponentActivity() {
   var gfxOpenLatch = "?"
   var gfxExitLatch = "?"
   var opening3d = false
-  var visStash = mutableListOf<Pair<View,Int>>()
   @Volatile var uiBeatMs = 0L
   var uiBeatH: android.os.Handler? = null
   var uiBeatR: Runnable? = null
   var bgTx0 = 0L
   var refreshUi: (() -> Unit)? = null
+  // 7.80: carcasa UI (PanelHost, LoadingScreen, TopBar).
+  var panelHost: PanelHost? = null
+  var loadingScreen: LoadingScreen? = null
+  var topBar: TopBar? = null
+  override fun onConfigurationChanged(nueva: Configuration) {
+    super.onConfigurationChanged(nueva)
+    // 7.80: al girar, el panel abierto se reancla (lateral <-> bottom sheet)
+    // sin recrear la activity ni tocar el mundo o el circuito UDP.
+    try { panelHost?.onOrientationChanged() } catch(_: Throwable) {}
+    try { topBar?.applyOrientation(nueva.orientation == Configuration.ORIENTATION_PORTRAIT) } catch(_: Throwable) {}
+  }
   override fun onPause() {
     super.onPause()
     try { findViewById<GLSurfaceView>(R.id.surface3d)?.onPause() } catch(_: Throwable) {}
@@ -89,8 +115,48 @@ class MainActivity : ComponentActivity() {
       }
     } catch(_: Throwable) {}
     val drawer = findViewById<DrawerLayout>(R.id.drawer)
+    // 7.80: carcasa UI — todos los paneles se inflan al arrancar (para que
+    // los findViewById de chat/consola los encuentren) y se mantienen GONE
+    // hasta que el PanelHost abre uno.
+    val panelSlot = findViewById<FrameLayout>(R.id.panelSlot)
+    val host = PanelHost(this@MainActivity, panelSlot)
+    panelHost = host
+    val mapPanel = MapPanel(this@MainActivity)
+    val inventoryPanel = InventoryPanel(this@MainActivity)
+    val searchPanel = SearchPanel(this@MainActivity)
+    val outfitsPanel = OutfitsPanel(this@MainActivity)
+    val landmarksPanel = LandmarksPanel(this@MainActivity)
+    val chatPanel = ChatPanel(this@MainActivity)
+    val groupsPanel = GroupsPanel(this@MainActivity)
+    val friendsPanel = FriendsPanel(this@MainActivity)
+    val settingsPanel = SettingsPanel(this@MainActivity)
+    val objectPanel = ObjectPanel(this@MainActivity)
+    val avatarPanel = AvatarPanel(this@MainActivity)
+    for (p in listOf(mapPanel, inventoryPanel, searchPanel, outfitsPanel, landmarksPanel, chatPanel, groupsPanel, friendsPanel, settingsPanel, objectPanel, avatarPanel)) {
+      try { p.bind(layoutInflater); host.addPanel(p) } catch(_: Throwable) {}
+    }
+    fun openPanelUi(id: String) {
+      try {
+        if (!inWorld && (id == "map" || id == "chat" || id == "friends" || id == "groups" || id == "object" || id == "avatar")) {
+          Toast.makeText(this@MainActivity, "Entra al mundo primero", Toast.LENGTH_SHORT).show()
+          return
+        }
+        host.openPanel(id)
+      } catch(_: Throwable) {}
+    }
+    val loading = LoadingScreen(findViewById(R.id.loadingScreen))
+    loadingScreen = loading
+    val top = TopBar(findViewById(R.id.topBar), object : TopBar.Callbacks {
+      override fun onMenu() { try { drawer.openDrawer(Gravity.START) } catch(_: Throwable) {} }
+      override fun onChat() { openPanelUi("chat") }
+      override fun onMap() { openPanelUi("map") }
+      override fun onInventory() { openPanelUi("inventory") }
+      override fun onSettings() { openPanelUi("settings") }
+      override fun onRegion() { openPanelUi("map") }
+    })
+    topBar = top
+    try { top.applyOrientation(resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT) } catch(_: Throwable) {}
     val loginView = findViewById<View>(R.id.loginView)
-    val mundo = findViewById<View>(R.id.mundo)
     val userFull = findViewById<EditText>(R.id.userFull)
     val userLopt = findViewById<EditText>(R.id.userLopt)
     val pw = findViewById<EditText>(R.id.pw)
@@ -99,20 +165,11 @@ class MainActivity : ComponentActivity() {
     val prog = findViewById<View>(R.id.prog)
     val phase = findViewById<TextView>(R.id.phase)
     val loginMenu = findViewById<Button>(R.id.loginMenu)
-    val btnMenu = findViewById<Button>(R.id.btnMenu)
-    val worldPhase = findViewById<TextView>(R.id.worldPhase)
     val chatInput = findViewById<EditText>(R.id.chatInput)
     val btnSend = findViewById<Button>(R.id.btnSend)
     val btnRetry = findViewById<Button>(R.id.btnRetry)
-    val btnChats = findViewById<Button>(R.id.btnChats)
-    val btn3d = findViewById<Button>(R.id.btn3d)
     val view3d = findViewById<View>(R.id.view3d)
     val surface3d = findViewById<GLSurfaceView>(R.id.surface3d)
-    val btn3dExit = findViewById<Button>(R.id.btn3dExit)
-    val joy3dF = findViewById<Button>(R.id.joy3dF)
-    val joy3dB = findViewById<Button>(R.id.joy3dB)
-    val joy3dL = findViewById<Button>(R.id.joy3dL)
-    val joy3dR = findViewById<Button>(R.id.joy3dR)
     val btnRun = findViewById<Button>(R.id.btnRun)
     val btnJump = findViewById<Button>(R.id.btnJump)
     // Register the renderer while the GLSurfaceView is still hidden. If setRenderer()
@@ -140,14 +197,6 @@ class MainActivity : ComponentActivity() {
     fun snapOrBoot(): StreamBridge.Snap? {
       return try { snap() ?: bootSnap() } catch(_: Throwable) { null }
     }
-    fun exit3d() {
-      try { for (p in visStash) { try { p.first.visibility = p.second } catch(_: Throwable) {} }; visStash.clear() } catch(_: Throwable) {}
-      try { gfxExitLatch = renderer3d?.gfxLine() ?: "?" } catch(_: Throwable) {}
-      try { renderer3d?.stop() } catch(_: Throwable) {}
-      try { drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED); drawer.setScrimColor(0x99000000.toInt()) } catch(_: Throwable) {}
-      try { view3d.visibility = View.GONE } catch(_: Throwable) {}
-      try { if (StreamBridge.streaming) scope.launch(Dispatchers.IO) { try { val s = snap(); if (s != null) StreamBridge.pushHist(streamDevId, s) } catch(_: Throwable) {} } } catch(_: Throwable) {}
-    }
     val chatListScroll = findViewById<ScrollView>(R.id.chatListScroll)
     val chatList = findViewById<LinearLayout>(R.id.chatList)
     val convBar = findViewById<View>(R.id.convBar)
@@ -156,11 +205,6 @@ class MainActivity : ComponentActivity() {
     val inputRow = findViewById<View>(R.id.inputRow)
     val chatScroll = findViewById<ScrollView>(R.id.chatScroll)
     val chatLog = findViewById<TextView>(R.id.chatLog)
-    val openChatsBox = findViewById<LinearLayout>(R.id.openChatsBox)
-    val onlineBox = findViewById<LinearLayout>(R.id.onlineBox)
-    val offlineBox = findViewById<LinearLayout>(R.id.offlineBox)
-    val btnEndMundo = findViewById<Button>(R.id.btnEndMundo)
-    val btnEndConsola = findViewById<Button>(R.id.btnEndConsola)
     val btnEndReporte = findViewById<Button>(R.id.btnEndReporte)
     val streamDev = findViewById<TextView>(R.id.streamDev)
     val btnStream = findViewById<Button>(R.id.btnStream)
@@ -196,7 +240,18 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
-    hold(joy3dF, 1); hold(joy3dB, 2); hold(joy3dL, 4); hold(joy3dR, 8)
+    // 7.80: palanca flotante -> path analógico existente (setJoystick).
+    // Las 4 flechas fijas ya no existen.
+    try {
+      val joy = findViewById<JoystickView>(R.id.joystickView)
+      joy.onMove = { x, y -> try { AgentLoop.setJoystick(x, y) } catch(_: Throwable) {} }
+    } catch(_: Throwable) {}
+    // 7.80: Volar aún no tiene el permiso de la parcela leído: botón
+    // visible pero deshabilitado, con explicación al tocarlo.
+    try {
+      val fly = findViewById<ImageButton>(R.id.btnFly)
+      fly.setOnClickListener { Toast.makeText(this@MainActivity, "Volar: el permiso de la parcela aún no se ha leído (próximamente)", Toast.LENGTH_SHORT).show() }
+    } catch(_: Throwable) {}
     // Saltar: mismo mecanismo hold() que la palanca, bit UP_POS (0x10)
     // mientras se mantiene pulsado; el sim hace el resto (sin animación
     // ni física de salto en el cliente).
@@ -293,21 +348,10 @@ class MainActivity : ComponentActivity() {
       } catch(_: Throwable) {}
     }
     fun renderEndDrawer() {
-      try {
-        try { val nk = try { ChatManager.imThreads.keys.size } catch(_: Throwable) { 0 }; val ids0 = try { LoginManager.Session.buddies } catch(_: Throwable) { emptyList<String>() }; var nOn = 0; try { for (u in ids0) if (ChatManager.isOnline(u)) nOn++ } catch(_: Throwable) {}; if (openChatsBox.childCount == 1 + nk && onlineBox.childCount == nOn && offlineBox.childCount == ids0.size - nOn) return } catch(_: Throwable) {}
-        openChatsBox.removeAllViews()
-        onlineBox.removeAllViews()
-        offlineBox.removeAllViews()
-        addRow(openChatsBox, "LOCAL") { try { drawer.closeDrawer(Gravity.END) } catch(_: Throwable) {}; openConversation("local") }
-        val keys = try { ChatManager.imThreads.keys.toList() } catch(_: Throwable) { emptyList<String>() }
-        for (k in keys) addRow(openChatsBox, convName(k)) { try { drawer.closeDrawer(Gravity.END) } catch(_: Throwable) {}; openConversation(k) }
-        val ids = try { LoginManager.Session.buddies.sortedWith(compareBy({ if (ChatManager.isOnline(it)) 0 else 1 }, { (ChatManager.buddyNames[it.lowercase()] ?: it).lowercase() })) } catch(_: Throwable) { emptyList<String>() }
-        for (u in ids) {
-          val nm = try { ChatManager.buddyNames[u.lowercase()] ?: u.take(8) } catch(_: Throwable) { u.take(8) }
-          if (ChatManager.isOnline(u)) addRow(onlineBox, "\u25CF " + nm) { try { drawer.closeDrawer(Gravity.END) } catch(_: Throwable) {}; openConversation(u) }
-          else addRow(offlineBox, nm) { try { drawer.closeDrawer(Gravity.END) } catch(_: Throwable) {}; openConversation(u) }
-        }
-      } catch(_: Throwable) {}
+      // 7.80: el drawer END ya no existe; los chats abiertos viven en el
+      // panel de Chat y los amigos en el panel de Amigos. Solo refrescarlos.
+      try { friendsPanel.refresh() } catch(_: Throwable) {}
+      try { chatPanel.refresh() } catch(_: Throwable) {}
     }
     fun showList() {
       openConv = null
@@ -322,7 +366,7 @@ class MainActivity : ComponentActivity() {
     }
     fun buildReport(): String {
       val df = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
-      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+udpHsLatch+"\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\n---movimiento---\n"+movRing.joinToString("\n")+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\n"+AvatarAppearanceState.bakedLine()+" | "+(try { renderer3d?.sunState() ?: "sin-3d" } catch(_: Throwable) { "sin-3d" })+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" mundo="+vis(mundo)+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+"(q="+PrimDecoder.nTerseQ+" f="+PrimDecoder.nTerseF+") comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
+      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+udpHsLatch+"\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\n---movimiento---\n"+movRing.joinToString("\n")+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\n"+AvatarAppearanceState.bakedLine()+" | "+(try { renderer3d?.sunState() ?: "sin-3d" } catch(_: Throwable) { "sin-3d" })+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" view3d="+vis(view3d)+" panel="+(try { panelHost?.currentId() ?: "-" } catch(_: Throwable) { "?" })+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+"(q="+PrimDecoder.nTerseQ+" f="+PrimDecoder.nTerseF+") comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
     }
     fun snapSession(): StreamBridge.SessionSnap? {
       return try {
@@ -346,13 +390,15 @@ class MainActivity : ComponentActivity() {
         }
       } catch(_: Throwable) {}
     }
-    fun setPhase(t: String) { phase.text = t; worldPhase.text = t }
+    fun setPhase(t: String) { phase.text = t; try { loadingScreen?.setStatus(t) } catch(_: Throwable) {} }
     fun updHelp() {
       val p = LoginManager.parseUser(userFull.text.toString(), userLopt.text.toString())
       techUser.text = "efectivo: "+p.first+"."+p.second+" | pwLen="+pw.text.toString().replace("\r","").replace("\n","").length+" | mfa="+(if (mfa.text.toString().filter{it.isDigit()}.length==6) "6dig" else "vacio")+" | hash="+(if (chkHash.isChecked) "lumiya16" else "full")
     }
     fun tpReentry(ip: String, port: Int, seed: String) {
       scope.launch(Dispatchers.IO) {
+        // 7.80: pantalla de carga compacta durante el TP (spec §6).
+        try { runOnUiThread { try { loadingScreen?.showCompact("Teleportando…") } catch(_: Throwable) {} } } catch(_: Throwable) {}
         try { lastUdp = (lastUdp + "\nTP-REENTRY " + ip + ":" + port + " seedLen=" + seed.length).takeLast(12000) } catch(_: Throwable) {}
         try { AgentLoop.stop() } catch(_: Throwable) {}
         try { EventQueue.EQLoop.stop() } catch(_: Throwable) {}
@@ -370,6 +416,7 @@ class MainActivity : ComponentActivity() {
           try { lastUdp = (lastUdp + "\n" + EventQueue.EQLoop.start(CapsManager.lastEqUrl, ls)).takeLast(12000) } catch(_: Throwable) {}
         } catch(_: Throwable) {}
         try { lastUdp = (lastUdp + "\nTP-REENTRY-OK").takeLast(12000) } catch(_: Throwable) {}
+        try { runOnUiThread { try { loadingScreen?.hide() } catch(_: Throwable) {} } } catch(_: Throwable) {}
       }
     }
     fun tpDialog() {
@@ -435,8 +482,125 @@ class MainActivity : ComponentActivity() {
         if (openConv == "local") chatLog.text = chatLines.joinToString("\n")
         chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
       } catch(_: Throwable) {}
+      // 7.80: la barra de chat colapsada muestra los últimos 2 mensajes.
+      try { findViewById<TextView>(R.id.chatBarLast)?.text = chatLines.takeLast(2).joinToString("\n") } catch(_: Throwable) {}
       try { renderChatList() } catch(_: Throwable) {}
       try { renderEndDrawer() } catch(_: Throwable) {}
+    }
+    // 7.80: abre el mundo 3D (antes era el botón "3D" de la pantalla
+    // intermedia "mundo", eliminada: ahora se abre solo tras el login).
+    // Es el mismo arranque del renderer de 7.79, sin el escondite de
+    // vistas ni el bloqueo del drawer (el drawer vive sobre el 3D).
+    fun open3d() {
+      try {
+        if (renderer3d?.isAlive() == true) {
+          try { view3d.visibility = View.VISIBLE } catch(_: Throwable) {}
+          udpLog("3D-YA-ABIERTO loop-unico")
+          return
+        }
+      } catch(_: Throwable) {}
+      try {
+        if (opening3d) {
+          udpLog("3D-YA-ABRIENDO espera-layout")
+          return
+        }
+      } catch(_: Throwable) {}
+      try { opening3d = true } catch(_: Throwable) {}
+      // Sin bringToFront(): el orden XML ya pone view3d sobre el login y
+      // debajo de panelSlot y de la carga, que deben quedar siempre encima.
+      try { view3d.visibility = View.VISIBLE } catch(_: Throwable) {}
+      var supTries = 0
+      var forceW = 0
+      var forceH = 0
+      fun tryOpen3d() {
+        var r3d: SlWorldRenderer? = null
+        try {
+          val sw = try { surface3d.width } catch(_: Throwable) { 0 }
+          val sh = try { surface3d.height } catch(_: Throwable) { 0 }
+          if (sw <= 1 || sh <= 1) {
+            supTries += 1
+            if (supTries < 6) {
+              try { surface3d.postDelayed({ tryOpen3d() }, 500L) } catch(_: Throwable) {}
+              return
+            }
+            var mw = 1080
+            try { mw = resources.displayMetrics.widthPixels } catch(_: Throwable) {}
+            var mh2 = 2200
+            try { mh2 = resources.displayMetrics.heightPixels } catch(_: Throwable) {}
+            if (mw <= 1) mw = 1080
+            if (mh2 <= 1) mh2 = 2200
+            if (mw <= 1 || mh2 <= 1) {
+              try { opening3d = false } catch(_: Throwable) {}
+              try { view3d.visibility = View.GONE } catch(_: Throwable) {}
+              udpLog("3D-ABORT-SIN-METRICAS surface=" + sw + "x" + sh)
+              return
+            }
+            udpLog("3D-FALLBACK-METRICS " + mw + "x" + mh2 + " surface=" + sw + "x" + sh)
+            try { forceW = mw } catch(_: Throwable) {}
+            try { forceH = mh2 } catch(_: Throwable) {}
+          }
+          val r = renderer3d ?: SlWorldRenderer(this@MainActivity)
+          r3d = r
+          r.onStats = { line -> try { udpLog(line) } catch(_: Throwable) {} }
+          view3d.visibility = View.VISIBLE
+          if (forceW > 1 && forceH > 1) { try { r.applyMetrics(forceW, forceH) } catch(_: Throwable) {} }
+          if (!r.start(surface3d, forceW, forceH)) throw RuntimeException("3d-init")
+          renderer3d = r
+          try { opening3d = false } catch(_: Throwable) {}
+          try { gfxOpenLatch = r.gfxLine() } catch(_: Throwable) {}
+          try { gfxExitLatch = "?" } catch(_: Throwable) {}
+          udpLog("3D-ABIERTO")
+          try { udpLog(r.sunState() + " surf=" + surface3d.width + "x" + surface3d.height) } catch(_: Throwable) {}
+          try { AgentLoop.sintTestOnce() } catch(_: Throwable) {}
+          try { udpLog("GFX-OPEN " + gfxOpenLatch) } catch(_: Throwable) {}
+        } catch(e: Throwable) {
+          try { opening3d = false } catch(_: Throwable) {}
+          renderer3d = null
+          try { view3d.visibility = View.GONE } catch(_: Throwable) {}
+          Toast.makeText(this@MainActivity, "3D no disponible", Toast.LENGTH_SHORT).show()
+          udpLog("3D-ERROR " + (r3d?.initError ?: ("exc=" + e::class.java.simpleName + " msg=" + (e.message ?: "sin-mensaje"))))
+        }
+      }
+      tryOpen3d()
+    }
+    // 7.80: observa la carga real (parches de terreno + primer frame) y
+    // desvanece la pantalla de carga. Máx. 20 s: si el terreno tarda, se
+    // muestra el mundo igualmente (el terreno sigue llegando).
+    fun watchLoadingAndReveal() {
+      scope.launch(Dispatchers.IO) {
+        try {
+          var waited = 0L
+          while (waited < 20000L) {
+            delay(500L); waited += 500L
+            val nPk = try { TerrainMesh.patchesGot() } catch(_: Throwable) { 0 }
+            try { runOnUiThread { try { loadingScreen?.setTerrain(nPk, 256) } catch(_: Throwable) {} } } catch(_: Throwable) {}
+            if (nPk >= 1) { try { runOnUiThread { try { loadingScreen?.setState(6) } catch(_: Throwable) {} } } catch(_: Throwable) {} }
+            val fAge = try { renderer3d?.frameAgeMs() ?: -1L } catch(_: Throwable) { -1L }
+            if (nPk >= 10 && fAge >= 0L && fAge < 5000L) break
+          }
+          try { runOnUiThread { try { loadingScreen?.setState(7) } catch(_: Throwable) {} } } catch(_: Throwable) {}
+          delay(400L)
+          try { runOnUiThread { try { loadingScreen?.hide() } catch(_: Throwable) {} } } catch(_: Throwable) {}
+        } catch(_: Throwable) { try { runOnUiThread { try { loadingScreen?.hide() } catch(_: Throwable) {} } } catch(_: Throwable) {} }
+      }
+    }
+    // 7.80: cerrar sesión (drawer -> Cerrar sesión, con confirmación):
+    // para los bucles, el servicio y el renderer, y vuelve al login.
+    fun logout() {
+      try { panelHost?.closePanel() } catch(_: Throwable) {}
+      try { drawer.closeDrawers() } catch(_: Throwable) {}
+      try { AgentLoop.onTick = null; EventQueue.EQLoop.onTick = null } catch(_: Throwable) {}
+      try { AgentLoop.stop() } catch(_: Throwable) {}
+      try { EventQueue.EQLoop.stop() } catch(_: Throwable) {}
+      try { EphoraService.stop(this@MainActivity) } catch(_: Throwable) {}
+      try { renderer3d?.stop() } catch(_: Throwable) {}
+      try { gfxExitLatch = renderer3d?.gfxLine() ?: "?" } catch(_: Throwable) {}
+      try { view3d.visibility = View.GONE } catch(_: Throwable) {}
+      try { loadingScreen?.hide() } catch(_: Throwable) {}
+      try { inWorld = false } catch(_: Throwable) {}
+      try { loginView.visibility = View.VISIBLE } catch(_: Throwable) {}
+      try { btnEnter.text = "ENTRAR" } catch(_: Throwable) {}
+      try { setPhase("") } catch(_: Throwable) {}
     }
     suspend fun enterFlow(): Boolean {
       ChatManager.rxCount = 0
@@ -456,24 +620,30 @@ class MainActivity : ComponentActivity() {
       lastGrid = LoginManager.MAIN
       updHelp()
       setPhase("Conectando...")
+      // 7.80: la pantalla de carga aparece con el login y sigue los estados reales.
+      try { loadingScreen?.show(lastUser.ifBlank { "Ephora" }) } catch(_: Throwable) {}
       try {
         lastOut = LoginManager.loginOkHttp(userFull.text.toString(), userLopt.text.toString(), pw.text.toString(), lastGrid, lastStart, mfa.text.toString(), "B", "lumiya16")
         refreshConsole()
-      } catch(e: Exception) { lastOut = "UI EXC "+e::class.java.simpleName; setPhase("Error de conexion. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
-      if (LoginManager.Session.agentId.isBlank() || LoginManager.Session.sessionId.isBlank()) { setPhase("Login rechazado. Revisa usuario y password. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
+      } catch(e: Exception) { lastOut = "UI EXC "+e::class.java.simpleName; setPhase("Error de conexion. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); try { loadingScreen?.showError("Error de conexión.") } catch(_: Throwable) {}; return false }
+      if (LoginManager.Session.agentId.isBlank() || LoginManager.Session.sessionId.isBlank()) { setPhase("Login rechazado. Revisa usuario y password. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); try { loadingScreen?.showError("Login rechazado. Revisa usuario y password.") } catch(_: Throwable) {}; return false }
       try { udpLog("BUDDY-N " + LoginManager.Session.buddies.size) } catch(_: Throwable) {}
       setPhase("Cargando mundo...")
+      try { loadingScreen?.setState(2, LoginManager.Session.firstLast) } catch(_: Throwable) {}
+      try { loadingScreen?.setState(3) } catch(_: Throwable) {}
       try {
         lastCaps = CapsManager.fetchSeed(LoginManager.Session.seedCap)
         refreshConsole()
-      } catch(e: Exception) { lastCaps = "CAPS UI EXC "+e::class.java.simpleName; setPhase("Error cargando mundo. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
-      if (CapsManager.lastEqUrl.isBlank()) { setPhase("Mundo sin EventQueue. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
+      } catch(e: Exception) { lastCaps = "CAPS UI EXC "+e::class.java.simpleName; setPhase("Error cargando mundo. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); try { loadingScreen?.showError("Error cargando mundo.") } catch(_: Throwable) {}; return false }
+      if (CapsManager.lastEqUrl.isBlank()) { setPhase("Mundo sin EventQueue. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); try { loadingScreen?.showError("Mundo sin EventQueue.") } catch(_: Throwable) {}; return false }
+      try { loadingScreen?.setState(4) } catch(_: Throwable) {}
       try {
         lastUdp = UdpCircuit.handshakeOnce()
         noteHs(lastUdp)
         refreshConsole()
-      } catch(e: Exception) { lastUdp = "UDP UI EXC "+e::class.java.simpleName; setPhase("Error de red UDP. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
-      if (!lastUdp.contains("handshake=si")) { setPhase("Sin respuesta del sim. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); return false }
+      } catch(e: Exception) { lastUdp = "UDP UI EXC "+e::class.java.simpleName; setPhase("Error de red UDP. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); try { loadingScreen?.showError("Error de red UDP.") } catch(_: Throwable) {}; return false }
+      if (!lastUdp.contains("handshake=si")) { setPhase("Sin respuesta del sim. Pulsa ENTRAR para reintentar."); btnEnter.text = "REINTENTAR"; refreshConsole(); try { loadingScreen?.showError("Sin respuesta del sim.") } catch(_: Throwable) {}; return false }
+      try { loadingScreen?.setState(5) } catch(_: Throwable) {}
       try {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
           try { requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41) } catch(_: Throwable) {}
@@ -489,8 +659,11 @@ class MainActivity : ComponentActivity() {
       AgentLoop.start(ls)
       udpLog(EventQueue.EQLoop.start(CapsManager.lastEqUrl, ls))
       loginView.visibility = View.GONE
-      mundo.visibility = View.VISIBLE
       inWorld = true
+      // 7.80: directo al 3D en la última locación (sin pantalla intermedia);
+      // la carga se desvanece cuando hay terreno y primer frame.
+      try { open3d() } catch(_: Throwable) {}
+      try { watchLoadingAndReveal() } catch(_: Throwable) {}
       try { showList() } catch(_: Throwable) {}
       setPhase("En el mundo")
       try { if (StreamBridge.streaming) scope.launch(Dispatchers.IO) { try { val ss = snapSession(); if (ss != null) StreamBridge.pushSession(streamDevId, ss) } catch(_: Throwable) {} } } catch(_: Throwable) {}
@@ -567,94 +740,20 @@ class MainActivity : ComponentActivity() {
       }
     }
     btnBack.setOnClickListener { showList() }
-    btnChats.setOnClickListener { try { renderEndDrawer() } catch(_: Throwable) {}; try { drawer.openDrawer(Gravity.END) } catch(_: Throwable) {} }
-    btnEndMundo.setOnClickListener { try { drawer.closeDrawer(Gravity.END) } catch(_: Throwable) {} }
-    btnEndConsola.setOnClickListener { try { drawer.closeDrawer(Gravity.END) } catch(_: Throwable) {}; try { drawer.openDrawer(Gravity.START) } catch(_: Throwable) {} }
-    btn3d.setOnClickListener {
-      try {
-        if (renderer3d?.isAlive() == true) {
-      try { drawer.closeDrawers(); drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED); drawer.setScrimColor(android.graphics.Color.TRANSPARENT) } catch(_: Throwable) {}
-      try { view3d.visibility = View.VISIBLE; view3d.bringToFront() } catch(_: Throwable) {}
-          udpLog("3D-YA-ABIERTO loop-unico")
-          return@setOnClickListener
-        }
-      } catch(_: Throwable) {}
-      try {
-        if (opening3d) {
-          udpLog("3D-YA-ABRIENDO espera-layout")
-          return@setOnClickListener
-        }
-      } catch(_: Throwable) {}
-      try { opening3d = true } catch(_: Throwable) {}
-      try {
-        drawer.closeDrawers()
-        drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
-        drawer.setScrimColor(android.graphics.Color.TRANSPARENT)
-        visStash.clear()
-        visStash.add(Pair(mundo, mundo.visibility))
-        mundo.visibility = View.GONE
-        for (v in listOf(chatListScroll, convBar, chatScroll, inputRow)) { visStash.add(Pair(v, v.visibility)); v.visibility = View.GONE }
-      } catch(_: Throwable) {}
-      try { view3d.visibility = View.VISIBLE; view3d.bringToFront() } catch(_: Throwable) {}
-      var supTries = 0
-      var forceW = 0
-      var forceH = 0
-      fun tryOpen3d() {
-        var r3d: SlWorldRenderer? = null
-        try {
-          val sw = try { surface3d.width } catch(_: Throwable) { 0 }
-          val sh = try { surface3d.height } catch(_: Throwable) { 0 }
-          if (sw <= 1 || sh <= 1) {
-            supTries += 1
-            if (supTries < 6) {
-              try { surface3d.postDelayed({ tryOpen3d() }, 500L) } catch(_: Throwable) {}
-              return
-            }
-            var mw = 1080
-            try { mw = resources.displayMetrics.widthPixels } catch(_: Throwable) {}
-            var mh2 = 2200
-            try { mh2 = resources.displayMetrics.heightPixels } catch(_: Throwable) {}
-            if (mw <= 1) mw = 1080
-            if (mh2 <= 1) mh2 = 2200
-            if (mw <= 1 || mh2 <= 1) {
-              try { opening3d = false } catch(_: Throwable) {}
-              try { for (p in visStash) { try { p.first.visibility = p.second } catch(_: Throwable) {} }; visStash.clear() } catch(_: Throwable) {}
-              try { view3d.visibility = View.GONE } catch(_: Throwable) {}
-              udpLog("3D-ABORT-SIN-METRICAS surface=" + sw + "x" + sh)
-              return
-            }
-            udpLog("3D-FALLBACK-METRICS " + mw + "x" + mh2 + " surface=" + sw + "x" + sh)
-            try { forceW = mw } catch(_: Throwable) {}
-            try { forceH = mh2 } catch(_:Throwable) {}
-          }
-          val r = renderer3d ?: SlWorldRenderer(this@MainActivity)
-          r3d = r
-          r.onStats = { line -> try { udpLog(line) } catch(_: Throwable) {} }
-          view3d.visibility = View.VISIBLE
-          if (forceW > 1 && forceH > 1) { try { r.applyMetrics(forceW, forceH) } catch(_: Throwable) {} }
-          if (!r.start(surface3d, forceW, forceH)) throw RuntimeException("3d-init")
-          renderer3d = r
-          try { opening3d = false } catch(_: Throwable) {}
-          try { gfxOpenLatch = r.gfxLine() } catch(_: Throwable) {}
-          try { gfxExitLatch = "?" } catch(_: Throwable) {}
-          udpLog("3D-ABIERTO")
-          try { udpLog(r.sunState() + " surf=" + surface3d.width + "x" + surface3d.height) } catch(_: Throwable) {}
-          try { AgentLoop.sintTestOnce() } catch(_: Throwable) {}
-          try { udpLog("GFX-OPEN " + gfxOpenLatch) } catch(_: Throwable) {}
-        } catch(e: Throwable) {
-          try { opening3d = false } catch(_: Throwable) {}
-          try { for (p in visStash) { try { p.first.visibility = p.second } catch(_: Throwable) {} }; visStash.clear() } catch(_: Throwable) {}
-          renderer3d = null
-          try { drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED); drawer.setScrimColor(0x99000000.toInt()) } catch(_: Throwable) {}
-          try { view3d.visibility = View.GONE } catch(_: Throwable) {}
-          Toast.makeText(this@MainActivity, "3D no disponible", Toast.LENGTH_SHORT).show()
-          udpLog("3D-ERROR " + (r3d?.initError ?: ("exc=" + e::class.java.simpleName + " msg=" + (e.message ?: "sin-mensaje"))))
-        }
-      }
-      tryOpen3d()
-    }
-    val btnTp = findViewById<Button>(R.id.btnTp)
-    btnTp.setOnClickListener { try { tpDialog() } catch(_: Throwable) {} }
+    // 7.80: la barra de chat colapsada abre el panel de Chat.
+    try {
+      val openChatBar = { try { openPanelUi("chat") } catch(_: Throwable) {}; try { showList() } catch(_: Throwable) {} }
+      findViewById<Button>(R.id.chatBarOpen)?.setOnClickListener { openChatBar() }
+      findViewById<TextView>(R.id.chatBarLast)?.setOnClickListener { openChatBar() }
+    } catch(_: Throwable) {}
+    // 7.80: pestañas del panel de Chat. Local y Amigos comparten la lista
+    // (LOCAL + hilos IM, que son amigos); Grupos muestra la nota honesta.
+    try {
+      findViewById<Button>(R.id.chatTabLocal)?.setOnClickListener { try { showList() } catch(_: Throwable) {}; try { findViewById<View>(R.id.chatGroupsNote)?.visibility = View.GONE; findViewById<View>(R.id.chatGroupsOpen)?.visibility = View.GONE } catch(_: Throwable) {} }
+      findViewById<Button>(R.id.chatTabFriends)?.setOnClickListener { try { showList() } catch(_: Throwable) {}; try { findViewById<View>(R.id.chatGroupsNote)?.visibility = View.GONE; findViewById<View>(R.id.chatGroupsOpen)?.visibility = View.GONE } catch(_: Throwable) {} }
+      findViewById<Button>(R.id.chatTabGroups)?.setOnClickListener { try { findViewById<View>(R.id.chatGroupsNote)?.visibility = View.VISIBLE; findViewById<View>(R.id.chatGroupsOpen)?.visibility = View.VISIBLE } catch(_: Throwable) {} }
+      findViewById<Button>(R.id.chatGroupsOpen)?.setOnClickListener { openPanelUi("groups") }
+    } catch(_: Throwable) {}
     try {
       chatInput.addTextChangedListener(object : android.text.TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -664,10 +763,7 @@ class MainActivity : ComponentActivity() {
         override fun afterTextChanged(s: android.text.Editable?) {}
       })
     } catch(_: Throwable) {}
-    btn3dExit.setOnClickListener { exit3d()
-      try { opening3d = false } catch(_: Throwable) {}
-      try { udpLog("3D-EXIT " + gfxExitLatch) } catch(_: Throwable) {} }
-    btnEndReporte.setOnClickListener { try { drawer.closeDrawer(Gravity.END) } catch(_: Throwable) {}; try { val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, buildReport()) }; startActivity(android.content.Intent.createChooser(send, "Compartir reporte")) } catch(_: Throwable) {} }
+    btnEndReporte.setOnClickListener { try { panelHost?.closePanel() } catch(_: Throwable) {}; try { val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, buildReport()) }; startActivity(android.content.Intent.createChooser(send, "Compartir reporte")) } catch(_: Throwable) {} }
     try { streamDev.text = "dev " + streamDevId } catch(_: Throwable) {}
     try { btnStream.text = "STREAM: ON" } catch(_: Throwable) {}
     try { StreamBridge.start(scope, streamDevId) { snapOrBoot() } } catch(_: Throwable) {}
@@ -708,8 +804,51 @@ class MainActivity : ComponentActivity() {
     fun openDrawer() {
       try { drawer.openDrawer(Gravity.START) } catch(_: Throwable) {}
     }
-    btnMenu.setOnClickListener { openDrawer() }
     loginMenu.setOnClickListener { openDrawer() }
+    // 7.80: menú retráctil principal (drawer START, orden Lumiya).
+    fun homeDialog() {
+      try {
+        android.app.AlertDialog.Builder(this@MainActivity)
+          .setTitle("Ir a casa")
+          .setMessage("Teleportar a tu casa (home). ¿Seguro?")
+          .setPositiveButton("IR") { _, _ -> scope.launch(Dispatchers.IO) { try { AgentLoop.sendTeleportHome() } catch(_: Throwable) {} } }
+          .setNegativeButton("Cancelar", null)
+          .show()
+      } catch(_: Throwable) {}
+    }
+    fun logoutDialog() {
+      try {
+        android.app.AlertDialog.Builder(this@MainActivity)
+          .setTitle("Cerrar sesión")
+          .setMessage("Se cerrará la conexión con Second Life y volverás al login. ¿Seguro?")
+          .setPositiveButton("SALIR") { _, _ -> try { logout() } catch(_: Throwable) {} }
+          .setNegativeButton("Cancelar", null)
+          .show()
+      } catch(_: Throwable) {}
+    }
+    fun wireMenu(id: Int, panel: String) {
+      try { findViewById<Button>(id)?.setOnClickListener { try { drawer.closeDrawer(Gravity.START) } catch(_: Throwable) {}; openPanelUi(panel) } } catch(_: Throwable) {}
+    }
+    wireMenu(R.id.menuChat, "chat")
+    wireMenu(R.id.menuMapa, "map")
+    wireMenu(R.id.menuInventario, "inventory")
+    wireMenu(R.id.menuBuscar, "search")
+    wireMenu(R.id.menuVestuarios, "outfits")
+    wireMenu(R.id.menuLandmarks, "landmarks")
+    wireMenu(R.id.menuGrupos, "groups")
+    wireMenu(R.id.menuAmigos, "friends")
+    wireMenu(R.id.menuAvatar, "avatar")
+    wireMenu(R.id.menuObjetos, "object")
+    wireMenu(R.id.menuConfig, "settings")
+    try { findViewById<Button>(R.id.menuMundo)?.setOnClickListener { try { drawer.closeDrawer(Gravity.START) } catch(_: Throwable) {}; try { panelHost?.closePanel() } catch(_: Throwable) {} } } catch(_: Throwable) {}
+    try { findViewById<Button>(R.id.menuHome)?.setOnClickListener { try { drawer.closeDrawer(Gravity.START) } catch(_: Throwable) {}; homeDialog() } } catch(_: Throwable) {}
+    try { findViewById<Button>(R.id.menuLogout)?.setOnClickListener { try { drawer.closeDrawer(Gravity.START) } catch(_: Throwable) {}; logoutDialog() } } catch(_: Throwable) {}
+    // 7.80: callbacks de los paneles hacia MainActivity (acciones reales).
+    try { mapPanel.onTeleportHome = { homeDialog() } } catch(_: Throwable) {}
+    try { mapPanel.onOpenTpDialog = { try { tpDialog() } catch(_: Throwable) {} } } catch(_: Throwable) {}
+    try { inventoryPanel.onOpenLandmarks = { openPanelUi("landmarks") } } catch(_: Throwable) {}
+    try { friendsPanel.onOpenChat = { uuid -> openPanelUi("chat"); try { openConversation(uuid) } catch(_: Throwable) {} } } catch(_: Throwable) {}
+    try { settingsPanel.onLogout = { logoutDialog() } } catch(_: Throwable) {}
     btnTech.setOnClickListener {
       val open = techBox.visibility != View.VISIBLE
       techBox.visibility = if (open) View.VISIBLE else View.GONE
@@ -827,8 +966,7 @@ class MainActivity : ComponentActivity() {
       override fun handleOnBackPressed() {
         try {
           if (drawer.isDrawerOpen(Gravity.START)) { drawer.closeDrawer(Gravity.START); return }
-          if (drawer.isDrawerOpen(Gravity.END)) { drawer.closeDrawer(Gravity.END); return }
-          if (view3d.visibility == View.VISIBLE) { exit3d(); return }
+          if (panelHost?.isOpen() == true) { panelHost?.closePanel(); return }
           if (openConv != null) { showList(); return }
         } catch(_: Throwable) {}
         isEnabled = false
@@ -843,6 +981,16 @@ class MainActivity : ComponentActivity() {
       val rb = Runnable {
         try { uiBeatMs = System.currentTimeMillis() } catch(_: Throwable) {}
         try { if (consolaSucia) { consolaSucia = false; refreshConsole() } } catch(_: Throwable) {}
+        // 7.80: barra superior (posición + gente cercana + no leídos) y
+        // cabecera del drawer (avatar + posición), cada 2 s.
+        try {
+          if (inWorld) {
+            topBar?.setRegionText("%.0f, %.0f".format(AgentLoop.px, AgentLoop.py) + (if (AgentLoop.nearN > 0) " · " + AgentLoop.nearN + " cerca" else ""))
+            topBar?.setUnread(ChatManager.imUnread.values.sum())
+            findViewById<TextView>(R.id.drawerAvatarName)?.text = LoginManager.Session.firstLast.ifBlank { "Sin sesión" }
+            findViewById<TextView>(R.id.drawerRegion)?.text = "%.0f, %.0f".format(AgentLoop.px, AgentLoop.py)
+          }
+        } catch(_: Throwable) {}
         try { uiBeatH?.postDelayed(uiBeatR!!, 2000L) } catch(_: Throwable) {}
       }
       uiBeatR = rb
@@ -860,7 +1008,7 @@ class MainActivity : ComponentActivity() {
           var vwVis = "?"
           try { vwVis = vis(view3d) } catch(_: Throwable) {}
           var drw = "?"
-          try { drw = if (drawer.isDrawerOpen(Gravity.START) || drawer.isDrawerOpen(Gravity.END)) "abierto" else "cerrado" } catch(_: Throwable) {}
+          try { drw = if (drawer.isDrawerOpen(Gravity.START)) "abierto" else "cerrado" } catch(_: Throwable) {}
           var eqRun = false
           try { eqRun = EventQueue.EQLoop.running } catch(_: Throwable) {}
           var agRun = false
@@ -887,13 +1035,18 @@ class MainActivity : ComponentActivity() {
       AgentLoop.onTick = { line -> scope.launch { udpLog(line) } }
       EventQueue.EQLoop.onTick = { line -> scope.launch { udpLog(line) } }
       loginView.visibility = View.GONE
-      mundo.visibility = View.VISIBLE
+      // 7.80: sesión reanudada -> directo al 3D, con la carga encima
+      // hasta que haya terreno y primer frame.
+      try { loadingScreen?.show(lastUser.ifBlank { "Ephora" }) } catch(_: Throwable) {}
+      try { loadingScreen?.setState(5) } catch(_: Throwable) {}
+      try { open3d() } catch(_: Throwable) {}
+      try { watchLoadingAndReveal() } catch(_: Throwable) {}
       setPhase("En el mundo")
       try { showList() } catch(_: Throwable) {}
       refreshConsole()
     }
     loginView.post {
-      try { udpLog("LOGIN-UI-post userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" mundo="+vis(mundo)) } catch(_: Throwable) {}
+      try { udpLog("LOGIN-UI-post userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" view3d="+vis(view3d)) } catch(_: Throwable) {}
     }
   }
   override fun onDestroy() { try { uiBeatH?.removeCallbacks(uiBeatR!!) } catch(_: Throwable) {}; super.onDestroy(); scope.cancel() }

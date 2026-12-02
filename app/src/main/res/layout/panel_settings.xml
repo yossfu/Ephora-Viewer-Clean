@@ -1,0 +1,456 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Configuración (7.80, spec §7.9): secciones Conexión, 3D,
+     Rendimiento, Chat, Apariencia, Caché, Cuenta y Diagnóstico.
+     La sección Diagnóstico conserva TODAS las vistas que MainActivity ya
+     cableaba por findViewById (console, btnCopy, btnShare, btnSave,
+     btnEndReporte, btnCaps, btnUdp, btnStream, btnSubir, streamDev, btnTech,
+     techBox, techUser, chkHash, start, mfa, variant, chkOk, btnLoginReal,
+     btnGet, btnT0, btnT3): sus ids y tipos son exactos y no deben cambiar.
+     Los valores 3D/rendimiento los escribe SettingsPanel.onShow() desde
+     WorldRenderConfig (datos reales); lo que aún no hace nada dice
+     "próximamente". -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/panel_bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <!-- Conexión -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_conn"
+            android:textSize="16sp"
+            android:textColor="#22D3EE" />
+
+        <TextView
+            android:id="@+id/settingsVersion"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="6dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Grid, inicio (last/home) y tiempo de espera: próximamente"
+            android:textSize="13sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="4dp" />
+
+        <!-- 3D -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_3d"
+            android:textSize="16sp"
+            android:textColor="#22D3EE"
+            android:paddingTop="16dp" />
+
+        <TextView
+            android:id="@+id/settingsValRadius"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="6dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Distancia de dibujo, calidad de texturas, límite de avatares y texto flotante: próximamente"
+            android:textSize="13sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="4dp" />
+
+        <!-- Rendimiento -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_perf"
+            android:textSize="16sp"
+            android:textColor="#22D3EE"
+            android:paddingTop="16dp" />
+
+        <TextView
+            android:id="@+id/settingsValTexActive"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="6dp" />
+
+        <TextView
+            android:id="@+id/settingsValTexKick"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="4dp" />
+
+        <TextView
+            android:id="@+id/settingsValMesh"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="4dp" />
+
+        <TextView
+            android:id="@+id/settingsValObjBudget"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Límite de memoria de texturas y mesh: próximamente"
+            android:textSize="13sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="4dp" />
+
+        <!-- Chat -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_chat"
+            android:textSize="16sp"
+            android:textColor="#22D3EE"
+            android:paddingTop="16dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Chat sobre el 3D y notificaciones: próximamente"
+            android:textSize="13sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="6dp" />
+
+        <!-- Apariencia -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_look"
+            android:textSize="16sp"
+            android:textColor="#22D3EE"
+            android:paddingTop="16dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Tema claro/oscuro y tamaño de controles: próximamente"
+            android:textSize="13sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="6dp" />
+
+        <!-- Caché -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_cache"
+            android:textSize="16sp"
+            android:textColor="#22D3EE"
+            android:paddingTop="16dp" />
+
+        <Button
+            android:id="@+id/settingsClearCache"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/settings_clear_cache"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <TextView
+            android:id="@+id/settingsClearCacheNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:text="@string/settings_clear_cache_note"
+            android:textSize="13sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="6dp" />
+
+        <!-- Cuenta -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_account"
+            android:textSize="16sp"
+            android:textColor="#22D3EE"
+            android:paddingTop="16dp" />
+
+        <Button
+            android:id="@+id/settingsLogout"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_logout"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <!-- Diagnóstico: vistas cableadas por MainActivity (no renombrar) -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_diag"
+            android:textSize="16sp"
+            android:textColor="#22D3EE"
+            android:paddingTop="16dp" />
+
+        <TextView
+            android:id="@+id/console"
+            android:layout_width="match_parent"
+            android:layout_height="240dp"
+            android:layout_marginTop="6dp"
+            android:textSize="11sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/card_bg"
+            android:padding="8dp"
+            android:scrollbars="vertical" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/btnCopy"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="Copiar"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+
+            <Button
+                android:id="@+id/btnShare"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="Compartir"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+
+            <Button
+                android:id="@+id/btnSave"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="Guardar"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/btnEndReporte"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="Enviar reporte"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+
+            <Button
+                android:id="@+id/btnCaps"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="Caps"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+
+            <Button
+                android:id="@+id/btnUdp"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="UDP"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/btnStream"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="Stream"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+
+            <Button
+                android:id="@+id/btnSubir"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="Subir"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+
+            <Button
+                android:id="@+id/btnTech"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:text="Técnico"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/streamDev"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="6dp" />
+
+        <!-- Caja técnica (la cablea MainActivity; oculta por defecto) -->
+        <LinearLayout
+            android:id="@+id/techBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            android:orientation="vertical"
+            android:background="@drawable/card_bg"
+            android:padding="8dp"
+            android:layout_marginTop="8dp">
+
+            <TextView
+                android:id="@+id/techUser"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="12sp"
+                android:textColor="#E8EDF7" />
+
+            <CheckBox
+                android:id="@+id/chkHash"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Hash Lumiya16"
+                android:textSize="13sp"
+                android:textColor="#E8EDF7" />
+
+            <EditText
+                android:id="@+id/start"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="last"
+                android:textSize="14sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/field_bg"
+                android:paddingStart="10dp"
+                android:inputType="text" />
+
+            <EditText
+                android:id="@+id/mfa"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:hint="MFA (6 dígitos)"
+                android:textSize="14sp"
+                android:textColor="#E8EDF7"
+                android:textColorHint="#9AA7BD"
+                android:background="@drawable/field_bg"
+                android:paddingStart="10dp"
+                android:inputType="number" />
+
+            <Spinner
+                android:id="@+id/variant"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp" />
+
+            <CheckBox
+                android:id="@+id/chkOk"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="Login OkHttp"
+                android:textSize="13sp"
+                android:textColor="#E8EDF7" />
+
+            <Button
+                android:id="@+id/btnLoginReal"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:text="Login real"
+                android:textSize="13sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_cyan" />
+
+            <Button
+                android:id="@+id/btnGet"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:text="GET"
+                android:textSize="13sp"
+                android:textColor="#E8EDF7"
+                android:background="@drawable/btn_dark" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginTop="8dp">
+
+                <Button
+                    android:id="@+id/btnT0"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:text="T0"
+                    android:textSize="13sp"
+                    android:textColor="#E8EDF7"
+                    android:background="@drawable/btn_dark" />
+
+                <Button
+                    android:id="@+id/btnT3"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:text="T3"
+                    android:textSize="13sp"
+                    android:textColor="#E8EDF7"
+                    android:background="@drawable/btn_dark" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

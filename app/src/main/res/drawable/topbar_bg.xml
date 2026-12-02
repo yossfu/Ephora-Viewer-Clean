@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fondo translúcido de la barra superior y la barra de chat. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#800B1020" />
+    <corners android:radius="16dp" />
+</shape>

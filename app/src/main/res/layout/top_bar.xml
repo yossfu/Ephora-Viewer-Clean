@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Barra superior estilo Genshin (7.80, spec §4.1): siempre visible y
+     translúcida sobre el mundo 3D. De izquierda a derecha: ☰ menú ·
+     región+posición (toca -> Mapa) · Chat (insignia real) · Mapa ·
+     Inventario · Ajustes. En vertical TopBar esconde Mapa e Inventario. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/topbar_height"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:paddingStart="4dp"
+    android:paddingEnd="4dp"
+    android:background="@drawable/topbar_bg">
+
+    <ImageButton
+        android:id="@+id/topMenu"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_menu"
+        android:contentDescription="@string/top_menu_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="8dp" />
+
+    <TextView
+        android:id="@+id/topRegion"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="@string/top_region_unknown"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:textColor="#E8EDF7"
+        android:paddingStart="8dp"
+        android:maxLines="1"
+        android:ellipsize="end" />
+
+    <FrameLayout
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon">
+
+        <ImageButton
+            android:id="@+id/topChat"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:src="@drawable/ic_chat"
+            android:contentDescription="@string/top_chat_desc"
+            android:background="@android:color/transparent"
+            android:scaleType="fitCenter"
+            android:padding="8dp" />
+
+        <TextView
+            android:id="@+id/topChatBadge"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="top|end"
+            android:gravity="center"
+            android:background="@drawable/badge_bg"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <ImageButton
+        android:id="@+id/topMap"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_map"
+        android:contentDescription="@string/top_map_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="8dp" />
+
+    <ImageButton
+        android:id="@+id/topInv"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_backpack"
+        android:contentDescription="@string/top_inventory_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="8dp" />
+
+    <ImageButton
+        android:id="@+id/topSettings"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_settings"
+        android:contentDescription="@string/top_settings_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="8dp" />
+
+</LinearLayout>

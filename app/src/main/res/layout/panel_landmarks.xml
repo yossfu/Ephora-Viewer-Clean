@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Landmarks (7.80, spec §7.5): esqueleto. En Lumiya no hay
+     pantalla propia: son la carpeta Landmarks del inventario. Aquí tienen
+     entrada propia en el drawer (lo pide Rerir) y leen esa misma carpeta
+     cuando el inventario esté cableado (H4). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/landmarksEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/empty_landmarks"
+        android:textColor="#9AA3B2"
+        android:textSize="14sp" />
+
+    <Button
+        android:id="@+id/landmarksCreate"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:text="@string/landmarks_create"
+        android:textColor="#E8EDF7"
+        android:textSize="14sp"
+        android:background="@drawable/btn_dark"
+        android:layout_marginTop="12dp" />
+
+    <TextView
+        android:id="@+id/landmarksNote"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/landmarks_create_note"
+        android:textColor="#9AA3B2"
+        android:textSize="13sp"
+        android:paddingTop="8dp"
+        android:visibility="gone" />
+
+</LinearLayout>

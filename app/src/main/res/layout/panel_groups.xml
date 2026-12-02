@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Grupos (7.80, spec §7.7): esqueleto honesto. La app aún no parsea
+     la lista de grupos (AgentGroupDataUpdate, Low 389, llega en H5/H7), así
+     que la lista se muestra vacía y nunca inventa grupos. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/panel_bg"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:id="@+id/groupsList"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+
+    <TextView
+        android:id="@+id/groupsEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/empty_groups"
+        android:textSize="14sp"
+        android:textColor="#9AA7BD"
+        android:paddingTop="8dp" />
+
+    <TextView
+        android:id="@+id/groupsNote"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="El chat de grupo se cablea en H5."
+        android:textSize="13sp"
+        android:textColor="#9AA7BD"
+        android:paddingTop="12dp" />
+
+    <Button
+        android:id="@+id/groupsOpenChat"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_marginTop="12dp"
+        android:text="@string/groups_open_chat"
+        android:textSize="13sp"
+        android:textColor="#E8EDF7"
+        android:background="@drawable/btn_dark"
+        android:enabled="false" />
+</LinearLayout>

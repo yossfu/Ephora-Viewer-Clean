@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Vertical: drawer algo más estrecho, zona de palanca más pequeña. -->
+    <dimen name="joystick_zone_w">260dp</dimen>
+    <dimen name="joystick_zone_h">320dp</dimen>
+    <dimen name="drawer_width">280dp</dimen>
+    <dimen name="topbar_icon">40dp</dimen>
+</resources>

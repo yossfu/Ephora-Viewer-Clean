@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pantalla de carga con progreso honesto (7.80, spec §6). El fondo es
+     translúcido: el mundo se ve atenuado detrás. Cada estado corresponde
+     a un evento real del flujo; la barra de terreno es determinada (n/256).
+     Si algo falla, muestra el error real y Reintentar. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/loadingRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#CC0B1020"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:padding="32dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="EPHORA SL"
+            android:textSize="28sp"
+            android:textStyle="bold"
+            android:textColor="#22D3EE" />
+
+        <TextView
+            android:id="@+id/loadAccount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="14sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="8dp" />
+
+        <ProgressBar
+            android:id="@+id/loadBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:max="256"
+            android:progress="0"
+            android:progressTint="#22D3EE" />
+
+        <TextView
+            android:id="@+id/loadStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Conectando con Second Life…"
+            android:textSize="15sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="12dp" />
+
+        <TextView
+            android:id="@+id/loadTerrain"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Terreno 0/256"
+            android:textSize="13sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="4dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/loadError"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="14sp"
+            android:textColor="#E5484D"
+            android:paddingTop="12dp"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/loadRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="REINTENTAR"
+            android:textColor="#06222A"
+            android:background="@drawable/btn_cyan"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/loadCancel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="CANCELAR"
+            android:textColor="#22D3EE"
+            android:background="@drawable/btn_dark" />
+
+    </LinearLayout>
+</FrameLayout>
