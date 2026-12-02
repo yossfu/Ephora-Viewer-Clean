@@ -967,9 +967,9 @@ object AgentLoop {
           val forward = -moveY.toDouble()
           val strafe = -moveX.toDouble()
           val cy = kotlin.math.cos(cameraYaw.toDouble())
-          val sy = kotlin.math.sin(cameraYaw.toDouble())
-          val dirX = cy*forward - sy*strafe
-          val dirY = sy*forward + cy*strafe
+          val sinYaw = kotlin.math.sin(cameraYaw.toDouble())
+          val dirX = cy*forward - sinYaw*strafe
+          val dirY = sinYaw*forward + cy*strafe
           val mag = kotlin.math.sqrt((moveX*moveX + moveY*moveY).toDouble()).coerceAtMost(1.0)
           // 7.81 C5: ¿sentado? Se revisa como mucho 1 vez/s; sentado no se
           // aplica el modelo Genshin (bodyYaw=cameraYaw, como hoy).
