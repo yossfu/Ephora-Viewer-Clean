@@ -1132,8 +1132,9 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   private fun drawMesh(item: DrawItem) {
     // 7.85 animación: desviar al path skinned (guarda MAX_BONES: no
     // subir más matrices que el uniform uBones[32]).
-    if (item.skin != null && item.bones != null && skinProgram != 0 &&
-        item.bones.size / 16 <= AvatarSkinning.MAX_BONES) {
+    val bones = item.bones
+    if (item.skin != null && bones != null && skinProgram != 0 &&
+        bones.size / 16 <= AvatarSkinning.MAX_BONES) {
       drawSkinnedMesh(item)
       return
     }

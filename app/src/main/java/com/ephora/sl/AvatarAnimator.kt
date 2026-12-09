@@ -453,7 +453,7 @@ object AvatarAnimator {
   fun hasActiveAnim(agentUuid: String): Boolean {
     val state = try { agentState(agentUuid) } catch (_: Throwable) { return false }
     for (ra in state.running) {
-      val data: AnimParser.AnimData? = ra.data ?: continue
+      val data = ra.data ?: continue
       val now = System.currentTimeMillis()
       val f = (now - ra.startMs).toFloat() / 1000f
       val f2 = if (ra.stopMs < 0L) -1f else (now - ra.stopMs).toFloat() / 1000f
