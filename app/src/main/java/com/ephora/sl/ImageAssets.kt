@@ -284,7 +284,7 @@ object ImageAssets {
     // 7.84 D2: el bitmap J2C sale a tamaño completo del decodificador
     // nativo; si la calidad pide menos, se escala aquí y se vuelve a
     // clasificar el alfa (el escalado puede cambiarlo).
-    var finalEntry = entry
+    var finalEntry: CachedBitmap = entry
     try {
       val maxDim = GfxSettings.maxTextureDimension()
       val bw = entry.bitmap.width

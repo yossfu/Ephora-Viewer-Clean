@@ -94,7 +94,7 @@ object AgentLoop {
       if (ownUuid.isNotBlank()) {
         for (o in objetos) {
           if (o.tipo != 47) continue
-          val uuid = try { PrimDecoder.uuidForLocal(o.id) } catch(_: Throwable) { "" }
+          val uuid = try { PrimDecoder.uuidForLocal(o.id) ?: "" } catch(_: Throwable) { "" }
           if (uuid.isNotBlank() && uuid.equals(ownUuid, ignoreCase = true)) { ownLocalId = o.id; return o }
         }
       }
