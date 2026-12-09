@@ -20,7 +20,14 @@ object LegacyAvatarMesh {
     val uv: FloatArray,
     val indices: ShortArray,
     val weights: FloatArray,
-    val joints: List<String>
+    val joints: List<String>,
+    // 7.82 C6/C7: cabecera del .llm tal cual viene en el archivo. La
+    // posición NO se suma a los vértices (los vértices ya están en el
+    // marco del esqueleto con origen en los pies; sumar (0,9,0) dibujaba
+    // el avatar 9 m desplazado). Se exponen para el diagnóstico.
+    val posOffset: FloatArray,
+    val scale: FloatArray,
+    val rotAngles: FloatArray
   ) {
     val vertices: Int get() = pos.size / 3
   }
@@ -49,18 +56,22 @@ object LegacyAvatarMesh {
       val hasWeights = bb.get().toInt() != 0
       val hasDetail = bb.get().toInt() != 0
       val px = bb.float; val py = bb.float; val pz = bb.float
-      bb.float; bb.float; bb.float
+      val rotAngles = FloatArray(3) { bb.float }
       bb.get()
-      bb.float; bb.float; bb.float
+      val scale = FloatArray(3) { bb.float }
 
       val nv = bb.short.toInt() and 0xFFFF
       if (nv <= 0 || nv > 200_000) return null
 
       val pos = FloatArray(nv * 3)
       for (i in 0 until nv) {
-        pos[i * 3] = bb.float + px
-        pos[i * 3 + 1] = bb.float + py
-        pos[i * 3 + 2] = bb.float + pz
+        // 7.82 C6: NO sumar position a los vértices. El .llm trae
+        // position=(0,9,0) y los vértices ya están en el marco del
+        // esqueleto (origen en los pies, Y [-0.84, 0.84]); sumarla
+        // desplazaba el avatar 9 m en render -Z, fuera del frustum.
+        pos[i * 3] = bb.float
+        pos[i * 3 + 1] = bb.float
+        pos[i * 3 + 2] = bb.float
       }
 
       val normal = FloatArray(nv * 3)
@@ -101,7 +112,7 @@ object LegacyAvatarMesh {
         }
       }
 
-      Mesh(name, pos, normal, uv, indices, weights, joints)
+      Mesh(name, pos, normal, uv, indices, weights, joints, floatArrayOf(px, py, pz), scale, rotAngles)
     } catch (e: Throwable) {
       Log.w(TAG, name + " parse failed at " + bb.position() + ": " + (e.message ?: ""))
       null

@@ -338,6 +338,11 @@ object AgentLoop {
 
       val now = System.currentTimeMillis()
       val ids = (TerrainComposition.textureIds() + PrimDecoder.texList(px, py, pz) + AvatarAppearanceState.textures()).filter { it.isNotBlank() }.distinct()
+      // 7.82 C13: las texturas en forbidden (403 agotado) van primero:
+      // son las que solo el UDP puede rescatar. Orden estable: dentro de
+      // cada grupo se mantiene el orden por distancia. Sin cambio en la
+      // regla HTTP-first ni en los 10 s/15 s/10 intentos.
+      val orderedIds = try { ids.sortedBy { if (TexFetch.isForbidden(it)) 0 else 1 } } catch(_: Throwable) { ids }
 
       var active = 0
       for (u in imgReqSent) {
@@ -348,7 +353,7 @@ object AgentLoop {
       if (active >= udpBudget) return false
 
       var sent = 0
-      for (u in ids) {
+      for (u in orderedIds) {
         if (sent >= udpBudget - active) break
         try { java.util.UUID.fromString(u) } catch (_: Throwable) { continue }
         if (ImageAssets.has(u)) { imgNeedTime.remove(u); continue }

@@ -38,7 +38,8 @@ object MeshAssets {
   private const val MAX_EXPANDED_VERTICES = 350000
 
   @Volatile private var meshCap = ""
-  @Volatile private var worker: Job? = null
+  // 7.82 C11: 3 workers de mesh (era 1 solo). Acceso bajo synchronized(lock).
+  private val workers = ArrayList<Job>()
   @Volatile var requested = 0L
     private set
   @Volatile var decoded = 0L
@@ -68,8 +69,8 @@ object MeshAssets {
   fun resetSession() {
     synchronized(lock) {
       meshCap = ""
-      worker?.cancel()
-      worker = null
+      workers.forEach { it.cancel() }
+      workers.clear()
       wakeups.close()
       wakeups = Channel(Channel.CONFLATED)
       backgroundQueue.clear()
@@ -94,10 +95,14 @@ object MeshAssets {
       return
     }
     synchronized(lock) {
-      if (worker?.isActive == true) return
+      if (workers.any { it.isActive }) return
       val signal = wakeups
-      worker = scope.launch(Dispatchers.IO) {
-        while (isActive) {
+      // 7.82 C11: 3 workers (era 1). La caché y las colas ya están bajo
+      // synchronized(lock); los 3 comparten el canal de wakeups: cada
+      // kick despierta a uno y el resto drena en los siguientes.
+      repeat(3) {
+        workers += scope.launch(Dispatchers.IO) {
+          while (isActive) {
           val id = synchronized(lock) {
             when {
               visibleQueue.isNotEmpty() -> visibleQueue.removeFirst()
@@ -136,6 +141,7 @@ object MeshAssets {
             synchronized(lock) { scheduled.remove(id) }
           }
         }
+        }
       }
     }
   }
@@ -156,7 +162,7 @@ object MeshAssets {
       visible.clear()
       visible.addAll(ids)
       trimCacheLocked()
-      if (meshCap.isBlank() || worker?.isActive != true) return
+      if (meshCap.isBlank() || workers.none { it.isActive }) return
       for (id in ids) enqueueLocked(id, prioritize = true)
     }
   }
@@ -164,7 +170,7 @@ object MeshAssets {
   private fun enqueueLocked(id: String, prioritize: Boolean) {
     if (cache.containsKey(id)) return
     if ((retryAt[id] ?: 0L) > System.currentTimeMillis()) return
-    if (worker?.isActive != true) return
+    if (workers.none { it.isActive }) return
     if (scheduled.contains(id)) {
       if (prioritize && backgroundQueue.remove(id)) visibleQueue.addFirst(id)
       wakeups.trySend(Unit)

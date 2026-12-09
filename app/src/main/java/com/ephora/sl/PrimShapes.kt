@@ -260,8 +260,13 @@ object PrimShapes {
     while (i < ring.size) {
       val p0 = ring[i]
       val p1 = ring[(i + 1) % ring.size]
-      if (!flip) s.tri(cx, cy, cz, nx, ny, nz, cu, cv, p0[0], p0[1], p0[2], nx, ny, nz, p0[3], p0[4], p1[0], p1[1], p1[2], nx, ny, nz, p1[3], p1[4])
-      else s.tri(cx, cy, cz, nx, ny, nz, cu, cv, p1[0], p1[1], p1[2], nx, ny, nz, p1[3], p1[4], p0[0], p0[1], p0[2], nx, ny, nz, p0[3], p0[4])
+      // 7.82 C9: UV planar (x+0.5, y+0.5) como capRingWithHole, no
+      // (i/size, t): con UV en abanico la textura salía en rayas
+      // radiales desde el centro hasta el borde.
+      val u0 = p0[0] + 0.5f; val v0 = p0[1] + 0.5f
+      val u1 = p1[0] + 0.5f; val v1 = p1[1] + 0.5f
+      if (!flip) s.tri(cx, cy, cz, nx, ny, nz, cu, cv, p0[0], p0[1], p0[2], nx, ny, nz, u0, v0, p1[0], p1[1], p1[2], nx, ny, nz, u1, v1)
+      else s.tri(cx, cy, cz, nx, ny, nz, cu, cv, p1[0], p1[1], p1[2], nx, ny, nz, u1, v1, p0[0], p0[1], p0[2], nx, ny, nz, u0, v0)
       i++
     }
   }
@@ -347,6 +352,13 @@ object PrimShapes {
       val j = (i + 1) % outer.size
       if (outerOpen && j == 0) break
       s.beginFace(if (outerFaceCount == 1) 1 else (i % outerFaceCount) + 1)
+      // 7.82 C8: UV por cara completa en perfiles planos (caja/prisma):
+      // cada lado muestra la textura entera (u 0..1). En perfiles curvos
+      // la textura envuelve el loop (u = i/n); el segmento de cierre va
+      // a u=1 para no muestrear el último lado al revés.
+      val flatU = outerFaceCount > 1
+      val u0 = if (flatU) 0f else i.toFloat() / outer.size
+      val u1 = if (flatU) 1f else if (j == 0) 1f else j.toFloat() / outer.size
       var si2 = 0
       while (si2 < steps) {
         val r0 = rings[si2]
@@ -355,7 +367,7 @@ object PrimShapes {
         val a1 = r0[j]
         val b0 = r1[i]
         val b1 = r1[j]
-        s.quad(a0[0], a0[1], a0[2], a0[3], a0[4], 0f, a0[6], a0[7], a1[0], a1[1], a1[2], a1[3], a1[4], 0f, a1[6], a1[7], b1[0], b1[1], b1[2], b1[3], b1[4], 0f, b1[6], b1[7], b0[0], b0[1], b0[2], b0[3], b0[4], 0f, b0[6], b0[7])
+        s.quad(a0[0], a0[1], a0[2], a0[3], a0[4], 0f, u0, a0[7], a1[0], a1[1], a1[2], a1[3], a1[4], 0f, u1, a1[7], b1[0], b1[1], b1[2], b1[3], b1[4], 0f, u1, b1[7], b0[0], b0[1], b0[2], b0[3], b0[4], 0f, u0, b0[7])
         si2++
       }
       i++
@@ -393,14 +405,19 @@ object PrimShapes {
         irings.add(ring)
         si3++
       }
+      // 7.82 C8: igual que los lados exteriores (UV por cara en huecos
+      // planos; envolvente en huecos curvos).
+      val innerFlat = (k.hole == 32 || k.hole == 48) || (k.hole == 0 && k.prof in 1..4)
       var ii = 0
       while (ii < inner.size) {
         val jj = (ii + 1) % inner.size
+        val u0 = if (innerFlat) 0f else ii.toFloat() / inner.size
+        val u1 = if (innerFlat) 1f else if (jj == 0) 1f else jj.toFloat() / inner.size
         var si4 = 0
         while (si4 < steps) {
           val r0 = irings[si4]
           val r1 = irings[si4 + 1]
-          s.quad(r0[ii][0], r0[ii][1], r0[ii][2], r0[ii][3], r0[ii][4], 0f, r0[ii][6], r0[ii][7], r0[jj][0], r0[jj][1], r0[jj][2], r0[jj][3], r0[jj][4], 0f, r0[jj][6], r0[jj][7], r1[jj][0], r1[jj][1], r1[jj][2], r1[jj][3], r1[jj][4], 0f, r1[jj][6], r1[jj][7], r1[ii][0], r1[ii][1], r1[ii][2], r1[ii][3], r1[ii][4], 0f, r1[ii][6], r1[ii][7])
+          s.quad(r0[ii][0], r0[ii][1], r0[ii][2], r0[ii][3], r0[ii][4], 0f, u0, r0[ii][7], r0[jj][0], r0[jj][1], r0[jj][2], r0[jj][3], r0[jj][4], 0f, u1, r0[jj][7], r1[jj][0], r1[jj][1], r1[jj][2], r1[jj][3], r1[jj][4], 0f, u1, r1[jj][7], r1[ii][0], r1[ii][1], r1[ii][2], r1[ii][3], r1[ii][4], 0f, u0, r1[ii][7])
           si4++
         }
         ii++
@@ -495,7 +512,10 @@ object PrimShapes {
       val a = tt * 2f * PI.toFloat()
       val ca = cos(a)
       val sa = sin(a)
-      val spin = (k.pathTwistBegin + t * (k.pathTwist - k.pathTwistBegin) + k.pathRevolutions * t) * 2f * PI.toFloat()
+      // 7.82 C10: el giro extra es revolutions-1, no revolutions: un
+      // torus normal (rev=1.0) no debe retorcerse ninguna vuelta extra
+      // (la vuelta del camino ya es la revolución base).
+      val spin = (k.pathTwistBegin + t * (k.pathTwist - k.pathTwistBegin) + (k.pathRevolutions - 1f) * t) * 2f * PI.toFloat()
       val cs = cos(spin)
       val ss = sin(spin)
       val rr = ringR + k.pathRadiusOffset * 0.25f
@@ -545,6 +565,11 @@ object PrimShapes {
         i++
         continue
       }
+      // 7.82 C8: UV por cara completa en perfiles planos (tubo/prisma);
+      // envolvente 0..1 en perfiles curvos (ver buildStraight).
+      val flatU = outerFaceCount > 1
+      val u0 = if (flatU) 0f else i.toFloat() / outer.size
+      val u1 = if (flatU) 1f else if (j == 0) 1f else j.toFloat() / outer.size
       var si2 = 0
       while (si2 < steps) {
         val r0 = rings[si2]
@@ -555,7 +580,7 @@ object PrimShapes {
         val a1 = r0[j]
         val b0 = r1[i]
         val b1 = r1[j]
-        s.quad(a0[0], a0[1], a0[2], a0[3], a0[4], a0[5], a0[6], a0[7], a1[0], a1[1], a1[2], a1[3], a1[4], a1[5], a1[6], a1[7], b1[0], b1[1], b1[2], b1[3], b1[4], b1[5], b1[6], b1[7], b0[0], b0[1], b0[2], b0[3], b0[4], b0[5], b0[6], b0[7])
+        s.quad(a0[0], a0[1], a0[2], a0[3], a0[4], a0[5], u0, a0[7], a1[0], a1[1], a1[2], a1[3], a1[4], a1[5], u1, a1[7], b1[0], b1[1], b1[2], b1[3], b1[4], b1[5], u1, b1[7], b0[0], b0[1], b0[2], b0[3], b0[4], b0[5], u0, b0[7])
         si2++
       }
       i++

@@ -35,7 +35,7 @@ tasks.named("preBuild").configure {
 plugins { id("com.android.application"); kotlin("android") }
 android { namespace = "com.ephora.sl"; compileSdk = 34; ndkVersion = "27.0.12077973"
 buildFeatures { buildConfig = true }
-defaultConfig { applicationId = "com.ephora.sl"; minSdk = 29; targetSdk = 34; versionCode = 151; versionName = "7.81-real-sl-rebuild"
+defaultConfig { applicationId = "com.ephora.sl"; minSdk = 29; targetSdk = 34; versionCode = 152; versionName = "7.82-real-sl-rebuild"
 externalNativeBuild { cmake { cppFlags += "-std=c++17"; abiFilters += listOf("arm64-v8a") } } }
 compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1+" } }

@@ -74,8 +74,11 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   private var targetY = 25.0
   private var targetZ = 0.0
   private var orbitYaw = 0.25
-  private var orbitPitch = 0.10
-  private var orbitDistance = 12.0
+  private var orbitPitch = 0.30
+  private var orbitDistance = 7.0
+  // 7.82 C3/C5: altura de terreno bajo el ojo (para el tope de cámara y
+  // el diagnóstico terrEye= en GFX-DIAG). NaN = sin dato de terreno.
+  @Volatile private var eyeTerrainH = Float.NaN
   private var downX = 0f
   private var downY = 0f
   private var downSpan = 0f
@@ -240,7 +243,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         val span = kotlin.math.sqrt(dx * dx + dy * dy)
         if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) downSpan = span
         else if (e.actionMasked == MotionEvent.ACTION_MOVE && downSpan > 0f) {
-          orbitDistance = (orbitDistance * (downSpan / span.coerceAtLeast(1f))).coerceIn(3.0, 180.0)
+          orbitDistance = (orbitDistance * (downSpan / span.coerceAtLeast(1f))).coerceIn(3.0, 30.0)
           downSpan = span
           lastDragMs = now
         }
@@ -249,7 +252,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         MotionEvent.ACTION_MOVE -> {
           val dx = e.x - downX; val dy = e.y - downY
           orbitYaw += dx * 0.006
-          orbitPitch = (orbitPitch + dy * 0.004).coerceIn(-1.15, 1.15)
+          orbitPitch = (orbitPitch + dy * 0.004).coerceIn(-0.15, 1.05)
           downX = e.x; downY = e.y
           lastDragMs = now
         }
@@ -261,7 +264,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   private var lastTap = 0L
   private fun recenter() {
     targetX = AgentLoop.px - 128.0
-    targetY = AgentLoop.pz
+    targetY = AgentLoop.pz + 1.1
     targetZ = -(AgentLoop.py - 128.0)
   }
 
@@ -305,7 +308,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
     width = w.coerceAtLeast(1); height = h.coerceAtLeast(1)
     GLES20.glViewport(0, 0, width, height)
-    Matrix.perspectiveM(projection, 0, 54f, width.toFloat() / height.toFloat(), 0.25f, 512f)
+    Matrix.perspectiveM(projection, 0, 60f, width.toFloat() / height.toFloat(), 0.25f, 512f)
     glSurfaceChanged = true
     lastFase = "GLES-superficie-${width}x$height"
   }
@@ -316,7 +319,10 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
       GLES20.glUseProgram(program)
       val objects = AgentLoop.objetos
-      val p = AgentLoop.px - 128.0; val q = AgentLoop.pz; val r = -(AgentLoop.py - 128.0)
+      // 7.82 C1: el objetivo está a la altura de la pelvis (pies + 1.1 m),
+      // no a la altura de los pies: antes la cámara miraba a los pies y el
+      // avatar quedaba a ras de suelo y fuera de encuadre.
+      val p = AgentLoop.px - 128.0; val q = AgentLoop.pz + 1.1; val r = -(AgentLoop.py - 128.0)
       targetX = p; targetY = q; targetZ = r
       // 7.81 C6: cámara follow estilo Genshin: con movimiento activo y sin
       // haber arrastrado la cámara en >1.5 s, la órbita tiende a quedar
@@ -335,8 +341,18 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       } catch(_: Throwable) {}
       val cp = cos(orbitPitch); val sp = sin(orbitPitch)
       val eyeX = targetX + cos(orbitYaw) * cp * orbitDistance
-      val eyeY = targetY + sp * orbitDistance
+      var eyeY = targetY + sp * orbitDistance
       val eyeZ = targetZ + sin(orbitYaw) * cp * orbitDistance
+      // 7.82 C3: el ojo nunca bajo el terreno + 0.5 m (antes el pitch
+      // -1.15 lo metía ~11 m bajo el terreno y la vista se iba al suelo).
+      // Sin dato de terreno (NaN) no se aplica el tope.
+      try {
+        val egx = (eyeX + 128.0).toInt().coerceIn(0, 255)
+        val egy = (-eyeZ + 128.0).toInt().coerceIn(0, 255)
+        val th = TerrainMesh.heightAtFilled(egx, egy, targetY.toFloat())
+        eyeTerrainH = th
+        if (th.isFinite()) eyeY = maxOf(eyeY, th.toDouble() + 0.5)
+      } catch(_: Throwable) {}
       Matrix.setLookAtM(camera, 0, eyeX.toFloat(), eyeY.toFloat(), eyeZ.toFloat(), targetX.toFloat(), targetY.toFloat(), targetZ.toFloat(), 0f, 1f, 0f)
       val slEx = eyeX + 128.0
       val slEy = -eyeZ + 128.0
@@ -635,7 +651,9 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     }
     try { bitmap.recycle() } catch(_: Throwable) {}
     glTextures[key] = id
-    while (glTextures.size > 192) {
+    // 7.82 C12: tope de texturas GL 256 (era 192), a juego con la
+    // caché de bitmaps de 384.
+    while (glTextures.size > 256) {
       val oldestKey = glTextures.keys.firstOrNull { it !in TerrainComposition.textureIds().map(String::lowercase) } ?: break
       val oldest = glTextures.remove(oldestKey) ?: continue
       GLES20.glDeleteTextures(1, intArrayOf(oldest), 0)
@@ -647,13 +665,13 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     if (avatarAssetsLoaded) return
     avatarAssetsLoaded = true
     try {
-      fun make(asset: String): Pair<FloatBuffer?, Int> {
-        val mesh = LegacyAvatarMesh.load(ctx, asset) ?: return Pair(null, 0)
+      fun make(asset: String): Triple<java.nio.FloatBuffer?, Int, LegacyAvatarMesh.Mesh?> {
+        val mesh = LegacyAvatarMesh.load(ctx, asset) ?: return Triple(null, 0, null)
         val data = LegacyAvatarMesh.expand(mesh)
         val fb = ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         fb.put(data)
         fb.position(0)
-        return Pair(fb, data.size / 8)
+        return Triple(fb, data.size / 8, mesh)
       }
       val up = make("avatar_upper_body.llm")
       val lo = make("avatar_lower_body.llm")
@@ -661,10 +679,39 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       avatarUpper = up.first; avatarUpperVerts = up.second
       avatarLower = lo.first; avatarLowerVerts = lo.second
       avatarHead = he.first; avatarHeadVerts = he.second
-      avatarAssetState = "head=" + avatarHeadVerts + " upper=" + avatarUpperVerts + " lower=" + avatarLowerVerts
+      // 7.82 C7: diagnóstico del .llm — vértices y rango Z por malla (tras
+      // el C6 deben ser Z 0..1.87 sobre los pies) y la cabecera leída
+      // (pos/scale/rot). Si un día el asset trae scale != 1 o rot != 0,
+      // se verá aquí antes de tocar nada.
+      val ref = up.third ?: he.third ?: lo.third
+      avatarAssetState = "head=" + he.second + " z=[" + meshZRange(he.third) + "] upper=" + up.second + " z=[" + meshZRange(up.third) + "] lower=" + lo.second + " z=[" + meshZRange(lo.third) + "] pos=" + vec3Str(ref?.posOffset) + " scale=" + vec3Str(ref?.scale) + " rot=" + vec3Str(ref?.rotAngles)
     } catch (e: Throwable) {
       avatarAssetState = "error=" + e.javaClass.simpleName
     }
+  }
+
+  private fun meshZRange(m: LegacyAvatarMesh.Mesh?): String {
+    if (m == null) return "-"
+    var mn = Float.MAX_VALUE; var mx = -Float.MAX_VALUE
+    var i = 2
+    while (i < m.pos.size) {
+      val v = m.pos[i]
+      if (v < mn) mn = v
+      if (v > mx) mx = v
+      i += 3
+    }
+    return if (mn == Float.MAX_VALUE) "-" else "%.2f,%.2f".format(mn, mx)
+  }
+
+  private fun fmtF(v: Float): String {
+    val s = "%.2f".format(v)
+    val t = s.trimEnd('0').trimEnd('.')
+    return if (t.isEmpty() || t == "-") "0" else t
+  }
+
+  private fun vec3Str(a: FloatArray?): String {
+    if (a == null || a.size < 3) return "-"
+    return "(" + fmtF(a[0]) + "," + fmtF(a[1]) + "," + fmtF(a[2]) + ")"
   }
 
   private fun drawRealAvatar(av: PrimDecoder.Prim, isOwn: Boolean = false) {
@@ -854,7 +901,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     val v = compile(GLES20.GL_VERTEX_SHADER, vs); val f = compile(GLES20.GL_FRAGMENT_SHADER, fs); val p = GLES20.glCreateProgram()
     GLES20.glAttachShader(p,v); GLES20.glAttachShader(p,f); GLES20.glLinkProgram(p); val ok = IntArray(1); GLES20.glGetProgramiv(p,GLES20.GL_LINK_STATUS,ok,0); if (ok[0] == 0) throw IllegalStateException(GLES20.glGetProgramInfoLog(p)); GLES20.glDeleteShader(v); GLES20.glDeleteShader(f); return p
   }
-  fun gfxLine(): String = "GFX-DIAG backend=GLES fps=$fps firstFrameMs=$firstFrameLatencyMs surfaceCreated=" + (if (glSurfaceCreated) "si" else "no") + " surfaceChanged=" + (if (glSurfaceChanged) "si" else "no") + " holderValid=" + (if (try { view?.holder?.surface?.isValid == true } catch (_: Throwable) { false }) "si" else "no") + " shown=" + (if (try { view?.isShown == true } catch (_: Throwable) { false }) "si" else "no") + " obj=$sceneObjects meshRef=$meshReferences meshReady=$meshObjects tex=" + texturedObjects + " terrainTex=" + (if (terrainTextureUuid.isNotEmpty()) terrainTextureUuid.take(8) else "-") + " terrainGpu=$terrainGpuTextures terrainBmp=$terrainBitmapHits/$terrainBitmapMisses" + " cacheGPU=" + glTextures.size + " draws=$drawCount terrain=" + TerrainMesh.patchesGot() + "/256 water=" + (if (DRAW_WATER_SURFACE) "on" else "off") + " frameAgeMs=" + frameAgeMs() + " startOk=" + (if (startOk) "si" else "no") + " fase=$lastFase initErr=" + (initError ?: "-") + " eye=" + "%.1f,%.1f,%.1f".format(targetX + cos(orbitYaw)*orbitDistance, targetY + sin(orbitPitch)*orbitDistance, targetZ + sin(orbitYaw)*orbitDistance) + " target=" + "%.1f,%.1f,%.1f".format(targetX,targetY,targetZ) + " " + TerrainComposition.status() + " " + ImageAssets.status() + " " + TexFetch.status() + " " + MeshAssets.status() + " " + PrimShapes.status()
+  fun gfxLine(): String = "GFX-DIAG backend=GLES fps=$fps firstFrameMs=$firstFrameLatencyMs surfaceCreated=" + (if (glSurfaceCreated) "si" else "no") + " surfaceChanged=" + (if (glSurfaceChanged) "si" else "no") + " holderValid=" + (if (try { view?.holder?.surface?.isValid == true } catch (_: Throwable) { false }) "si" else "no") + " shown=" + (if (try { view?.isShown == true } catch (_: Throwable) { false }) "si" else "no") + " obj=$sceneObjects meshRef=$meshReferences meshReady=$meshObjects tex=" + texturedObjects + " terrainTex=" + (if (terrainTextureUuid.isNotEmpty()) terrainTextureUuid.take(8) else "-") + " terrainGpu=$terrainGpuTextures terrainBmp=$terrainBitmapHits/$terrainBitmapMisses" + " cacheGPU=" + glTextures.size + " draws=$drawCount terrain=" + TerrainMesh.patchesGot() + "/256 water=" + (if (DRAW_WATER_SURFACE) "on" else "off") + " frameAgeMs=" + frameAgeMs() + " startOk=" + (if (startOk) "si" else "no") + " fase=$lastFase initErr=" + (initError ?: "-") + " eye=" + "%.1f,%.1f,%.1f".format(targetX + cos(orbitYaw)*orbitDistance, targetY + sin(orbitPitch)*orbitDistance, targetZ + sin(orbitYaw)*orbitDistance) + " target=" + "%.1f,%.1f,%.1f".format(targetX,targetY,targetZ) + " terrEye=" + (if (eyeTerrainH.isFinite()) "%.1f".format(eyeTerrainH) else "-") + " " + TerrainComposition.status() + " " + ImageAssets.status() + " " + TexFetch.status() + " " + MeshAssets.status() + " " + PrimShapes.status()
   fun sunState(): String = "WORLD-SCENE backend=GLES mesh=real-sl avatarMesh=" + avatarAssetState + " terrainPatches=" + TerrainMesh.patchesGot()
   fun projectLabel(fx: Double, fy: Double, fz: Double): Pair<Float,Float>? = null
   fun frameAgeMs(): Long = if (lastFrame > 0L) (SystemClock.elapsedRealtime() - lastFrame).coerceAtLeast(0L) else -1L

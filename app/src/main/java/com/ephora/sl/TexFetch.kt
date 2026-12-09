@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit
  * No diagnostic URL probing or synthetic protocol traffic belongs here.
  */
 object TexFetch {
-  private const val MAX_WORKERS = 4
+  // 7.82 C11: 8 workers HTTP (eran 4): la cola de 768 no drenaba nunca.
+  private const val MAX_WORKERS = 8
   private const val MAX_QUEUE = 768
   private const val MAX_RETRIES = 4
   private const val MAX_BYTES = 16 * 1024 * 1024
@@ -100,6 +101,15 @@ object TexFetch {
   fun isQueuedOrInFlight(uuid: String): Boolean {
     val u = uuid.lowercase()
     return queued.contains(u) || inFlight.contains(u)
+  }
+
+  /** 7.82 C13: True si la textura agotó los intentos HTTP por 403. */
+  fun isForbidden(uuid: String): Boolean = forbidden.contains(uuid.lowercase())
+
+  /** 7.82 C14: una textura que dio 403 con caps viejas no debe quedar
+   * condenada cuando las caps se refrescan (o se entra a región nueva). */
+  fun clearForbidden() {
+    forbidden.clear()
   }
 
   /**
@@ -281,6 +291,9 @@ object TexFetch {
       " accepted=" + decodeAccepted +
       " queued=" + queue.size +
       " inflight=" + inFlight.size +
+      // 7.82 C15: sin este contador el reporte no distingue "en camino"
+      // de "abandonada por 403".
+      " forb=" + forbidden.size +
       " cache=" + ImageAssets.bitmapCount() +
       " last=" + lastError
   }

@@ -12,9 +12,12 @@ object WorldRenderConfig {
   const val FAR_STEP_FRACTION = 0.10f
 
   const val VISUAL_RADIUS_METERS = 128.0
-  const val TEXTURE_IDS_WINDOW = 512
+  // 7.82 C11: ventana de texturas 256 (era 512): solo lo cercano
+  // primero; lo lejano llega después por el avance de Far.
+  const val TEXTURE_IDS_WINDOW = 256
   const val TEXTURE_REQUESTS_PER_KICK = 48
-  const val UDP_TEXTURE_ACTIVE = 2
+  // 7.82 C13: rescate UDP de 4 transferencias a la vez (eran 2).
+  const val UDP_TEXTURE_ACTIVE = 4
   const val MESH_VISIBLE_WINDOW = 384
   const val OBJECT_PUBLISH_BUDGET = 1800
 

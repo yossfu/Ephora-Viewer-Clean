@@ -22,7 +22,10 @@ import kotlinx.coroutines.launch
 object ImageAssets {
   private const val J2C_IMAGE_CODEC = 2
   private const val MAX_COMPRESSED = 16 * 1024 * 1024
-  private const val MAX_BITMAPS = 192
+  // 7.82 C12: 384 bitmaps (eran 192): con 256 texturas en ventana, 192
+  // huecos garantizaban expulsar cada textura antes de verse (631
+  // evictions en 140 s en el reporte 7.78).
+  private const val MAX_BITMAPS = 384
   private const val MAX_RAW_BYTES = 32L * 1024L * 1024L
   private const val MAX_PENDING = 16
   private const val UDP_STALL_MS = 12_000L

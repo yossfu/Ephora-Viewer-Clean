@@ -50,6 +50,9 @@ object CapsManager {
       if (!ok && lastSeedCode == 404) {
         try { AgentLoop.onTick?.invoke("CAPS-SEED-MUERTO code=404: la seed es de un login viejo. Haz LOGIN NUEVO para recuperar texturas (la seed nueva viene con el login).") } catch(_: Throwable) {}
       }
+      // 7.82 C14: con caps nuevas, las texturas que dieron 403 con las
+      // viejas vuelven a intentarse por HTTP (no quedan condenadas).
+      if (ok) { try { TexFetch.clearForbidden() } catch(_: Throwable) {} }
       ok
     } catch(_: Throwable) { false }
   }

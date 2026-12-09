@@ -113,7 +113,7 @@ object PrimDecoder {
     return false
   }
   fun censoLine(): String {
-    return "CENSO terse=" + censoTerse.size + " comp=" + censoComp.size + " full=" + censoFull.size + " cached=" + censoCached.size + " attach=" + censoAttach.size + " recs=" + count() + " capT=" + nTerseCap + " capF=" + nFullCap
+    return "CENSO terse=" + censoTerse.size + " comp=" + censoComp.size + " full=" + censoFull.size + " cached=" + censoCached.size + " attach=" + censoAttach.size + " recs=" + count() + " capT=" + nTerseCap + " capF=" + nFullCap + " mal=" + nLenMalo
   }
   fun tiposLine(): String {
     try {
