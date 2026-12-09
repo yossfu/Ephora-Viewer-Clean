@@ -44,79 +44,190 @@
             android:textColor="#9AA7BD"
             android:paddingTop="4dp" />
 
-        <!-- 3D -->
+        <!-- Gráficos (7.84): controles REALES, no solo lectura. Cada uno
+             muestra su efecto en la nota que lo acompaña; la distancia,
+             la calidad, el rescate UDP, los objetos y la ventana de mesh
+             se aplican en caliente; los workers de texturas, al reiniciar
+             la app (se crean al arrancar). -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/settings_3d"
+            android:text="Gráficos"
             android:textSize="16sp"
             android:textColor="#22D3EE"
             android:paddingTop="16dp" />
 
         <TextView
-            android:id="@+id/settingsValRadius"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:text="Distancia de dibujo"
             android:textSize="13sp"
             android:textColor="#E8EDF7"
             android:paddingTop="6dp" />
 
+        <Spinner
+            android:id="@+id/gfxDist"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
         <TextView
+            android:id="@+id/gfxDistNote"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Distancia de dibujo, calidad de texturas, límite de avatares y texto flotante: próximamente"
-            android:textSize="13sp"
+            android:text="256 m es el far-clip del visor oficial; más distancia = más objetos y más datos"
+            android:textSize="12sp"
             android:textColor="#9AA7BD"
-            android:paddingTop="4dp" />
+            android:paddingTop="2dp" />
 
-        <!-- Rendimiento -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/settings_perf"
-            android:textSize="16sp"
-            android:textColor="#22D3EE"
-            android:paddingTop="16dp" />
-
-        <TextView
-            android:id="@+id/settingsValTexActive"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:text="Workers de texturas HTTP"
             android:textSize="13sp"
             android:textColor="#E8EDF7"
+            android:paddingTop="8dp" />
+
+        <Spinner
+            android:id="@+id/gfxWorkers"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <TextView
+            android:id="@+id/gfxWorkersNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Más workers descargan más texturas a la vez; se aplica al reiniciar la app"
+            android:textSize="12sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="2dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Caché de texturas (bitmaps)"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="8dp" />
+
+        <Spinner
+            android:id="@+id/gfxCache"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <TextView
+            android:id="@+id/gfxCacheNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Más caché = menos re-descargas; se aplica en caliente"
+            android:textSize="12sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="2dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Calidad de texturas"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="8dp" />
+
+        <Spinner
+            android:id="@+id/gfxQuality"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <TextView
+            android:id="@+id/gfxQualityNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Baja decodifica más chico y usa menos memoria; se aplica en caliente"
+            android:textSize="12sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="2dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Rescate UDP de texturas"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="8dp" />
+
+        <Spinner
+            android:id="@+id/gfxUdp"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <TextView
+            android:id="@+id/gfxUdpNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Cuántas texturas con 403 se rescatan por UDP a la vez; se aplica en caliente"
+            android:textSize="12sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="2dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Objetos visibles"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="8dp" />
+
+        <Spinner
+            android:id="@+id/gfxObjects"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <TextView
+            android:id="@+id/gfxObjectsNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Más objetos = más mundo visible y menos fps; se aplica en caliente"
+            android:textSize="12sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="2dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Ventana de mesh visible"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:paddingTop="8dp" />
+
+        <Spinner
+            android:id="@+id/gfxMesh"
+            android:layout_width="match_parent"
+            android:layout_height="48dp" />
+
+        <TextView
+            android:id="@+id/gfxMeshNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Cuántas mallas se descargan a la vez; se aplica en caliente"
+            android:textSize="12sp"
+            android:textColor="#9AA7BD"
+            android:paddingTop="2dp" />
+
+        <Button
+            android:id="@+id/gfxReset"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="10dp"
+            android:text="Restablecer valores"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <TextView
+            android:id="@+id/gfxStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12sp"
+            android:textColor="#9AA7BD"
             android:paddingTop="6dp" />
-
-        <TextView
-            android:id="@+id/settingsValTexKick"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textSize="13sp"
-            android:textColor="#E8EDF7"
-            android:paddingTop="4dp" />
-
-        <TextView
-            android:id="@+id/settingsValMesh"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textSize="13sp"
-            android:textColor="#E8EDF7"
-            android:paddingTop="4dp" />
-
-        <TextView
-            android:id="@+id/settingsValObjBudget"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:textSize="13sp"
-            android:textColor="#E8EDF7"
-            android:paddingTop="4dp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="Límite de memoria de texturas y mesh: próximamente"
-            android:textSize="13sp"
-            android:textColor="#9AA7BD"
-            android:paddingTop="4dp" />
 
         <!-- Chat -->
         <TextView

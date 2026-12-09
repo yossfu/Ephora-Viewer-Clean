@@ -108,6 +108,12 @@ object LoginManager {
     var firstLast = ""; var access = ""; var seedPending = false
     var buddies: List<String> = emptyList()
     var circuitCode = 0; var simIp = ""; var simPort = 0
+    // 7.84 B2: raíz del inventario y versión del COF propio (del login).
+    // cofVersion = 0 significa desconocida: con ella NO se pide el bake
+    // (el visor oficial se niega con VERSION_UNKNOWN).
+    var inventoryRoot = ""
+    var cofVersion = 0
+    var cofVersionSrc = ""
     fun save(txt: String, who: String): String {
       agentId = valOf(txt, "agent_id")
       sessionId = valOf(txt, "session_id")
@@ -120,6 +126,11 @@ object LoginManager {
       simIp = valOf(txt, "sim_ip")
       simPort = intOf(txt, "sim_port")
       seedPending = seedCap.isBlank()
+      inventoryRoot = valOf(txt, "inventory-root")
+      try {
+        val (cv, src) = cofVersionFromSkeleton(txt)
+        if (cv > 0) { cofVersion = cv; cofVersionSrc = src }
+      } catch (_: Throwable) {}
       if (agentId.isBlank() || sessionId.isBlank()) return "sesionGuardada=no ("+who+") login="+loginState(txt)
       if (seedPending) return "sesionGuardada=parcial ("+who+") agent="+agentId+" sessionFin="+sessionId.takeLast(4)+" seedPendiente=si"
       val host = try { java.net.URL(seedCap).host } catch(_: Throwable) { "?" }
@@ -192,6 +203,59 @@ object LoginManager {
     val a = (i - 100).coerceAtLeast(0)
     return txt.substring(a, (i + 200).coerceAtMost(txt.length)).replace("\r","").replace("\n"," ")
   }
+  // 7.84 B2: versión del COF propio desde el inventory-skeleton del login.
+  // La carpeta COF es la de tipo 46 (FolderType.CurrentOutfit) o nombre
+  // "Current Outfit"; su "version" es la versión del COF que pide el bake.
+  // Devuelve (versión, fuente) o (0, "") si no se encuentra.
+  fun cofVersionFromSkeleton(txt: String): Pair<Int, String> {
+    try {
+      val i = txt.indexOf("<name>inventory-skeleton</name>")
+      if (i < 0) return 0 to ""
+      val end = txt.indexOf("</array>", i)
+      if (end < 0) return 0 to ""
+      var j = txt.indexOf("<struct>", i)
+      var guard = 0
+      while (j >= 0 && j < end && guard < 500) {
+        guard++
+        val se = txt.indexOf("</struct>", j)
+        if (se < 0 || se > end) break
+        val seg = txt.substring(j, se)
+        val type = intInStruct(seg, "type")
+        val name = strInStruct(seg, "name")
+        if (type == 46 || name.equals("Current Outfit", ignoreCase = true)) {
+          val v = intInStruct(seg, "version")
+          if (v > 0) return v to if (type == 46) "login-skel-tipo46" else "login-skel-nombre"
+        }
+        j = txt.indexOf("<struct>", se)
+      }
+      return 0 to ""
+    } catch (_: Throwable) { return 0 to "" }
+  }
+
+  private fun intInStruct(seg: String, key: String): Int {
+    val i = seg.indexOf("<name>" + key + "</name>")
+    if (i < 0) return 0
+    for (tag in listOf("int", "i4", "integer")) {
+      val s = seg.indexOf("<" + tag + ">", i)
+      if (s < 0) continue
+      val e = seg.indexOf("</" + tag + ">", s)
+      if (e < 0) continue
+      val n = seg.substring(s + tag.length + 2, e).trim().toIntOrNull()
+      if (n != null) return n
+    }
+    return 0
+  }
+
+  private fun strInStruct(seg: String, key: String): String {
+    val i = seg.indexOf("<name>" + key + "</name>")
+    if (i < 0) return ""
+    val s = seg.indexOf("<string>", i)
+    if (s < 0) return ""
+    val e = seg.indexOf("</string>", s)
+    if (e < 0) return ""
+    return seg.substring(s + 8, e).trim()
+  }
+
   fun buddyIds(txt: String): List<String> {
     try {
       val out = ArrayList<String>()
@@ -245,7 +309,7 @@ object LoginManager {
   }
   fun summarize(txt: String): String {
     if (txt.isBlank()) return "(respuesta vacia)"
-    return "agent_id="+valOf(txt,"agent_id")+"\nfirst="+valOf(txt,"first_name")+" last="+valOf(txt,"last_name")+" access="+valOf(txt,"agent_access")+"\nsession_fin="+valOf(txt,"session_id").takeLast(4)+"\nsecure_fin="+valOf(txt,"secure_session_id").takeLast(4)+"\ncircuit_fin="+intOf(txt,"circuit_code").toString().takeLast(4)+" sim="+valOf(txt,"sim_ip")+":"+intOf(txt,"sim_port")+"\nseed="+seedHostLen(txt)+"\nlogin_raw="+valOf(txt,"login").take(100)+" login="+loginState(txt)+"\nloginCtx="+loginCtx(txt)+"\ninvRoot="+valOf(txt,"inventory-root").take(60)+" invSkel="+(if (txt.contains("inventory-skeleton")) "si" else "no")+" BUDDY-N "+buddyIds(txt).size+(if (buddyIds(txt).isEmpty()) " BUDDY-RAW "+buddyRaw(txt) else "")+"\nmotd="+valOf(txt,"motd").take(200)+"\nmessage_id="+valOf(txt,"message_id")+"\nLinden_Error_Code="+valOf(txt,"Linden_Error_Code")+"\nreason="+valOf(txt,"reason")+"\nmessage="+valOf(txt,"message").replace("\r","").take(200)+"\nnext="+valOf(txt,"next_url").take(400)
+    return "agent_id="+valOf(txt,"agent_id")+"\nfirst="+valOf(txt,"first_name")+" last="+valOf(txt,"last_name")+" access="+valOf(txt,"agent_access")+"\nsession_fin="+valOf(txt,"session_id").takeLast(4)+"\nsecure_fin="+valOf(txt,"secure_session_id").takeLast(4)+"\ncircuit_fin="+intOf(txt,"circuit_code").toString().takeLast(4)+" sim="+valOf(txt,"sim_ip")+":"+intOf(txt,"sim_port")+"\nseed="+seedHostLen(txt)+"\nlogin_raw="+valOf(txt,"login").take(100)+" login="+loginState(txt)+"\nloginCtx="+loginCtx(txt)+"\ninvRoot="+valOf(txt,"inventory-root").take(60)+" invSkel="+(if (txt.contains("inventory-skeleton")) "si" else "no")+" cof="+Session.cofVersion+"("+Session.cofVersionSrc+") BUDDY-N "+buddyIds(txt).size+(if (buddyIds(txt).isEmpty()) " BUDDY-RAW "+buddyRaw(txt) else "")+"\nmotd="+valOf(txt,"motd").take(200)+"\nmessage_id="+valOf(txt,"message_id")+"\nLinden_Error_Code="+valOf(txt,"Linden_Error_Code")+"\nreason="+valOf(txt,"reason")+"\nmessage="+valOf(txt,"message").replace("\r","").take(200)+"\nnext="+valOf(txt,"next_url").take(400)
   }
   suspend fun login(fIn: String, lIn: String, pw: String, url: String, start: String, mfa: String = "", variant: String = "A", hashMode: String = "full"): String = withContext(Dispatchers.IO) {
     val (f, l) = parseUser(fIn, lIn)

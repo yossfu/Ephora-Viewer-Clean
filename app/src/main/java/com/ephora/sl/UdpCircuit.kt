@@ -12,6 +12,44 @@ object UdpCircuit {
   @Volatile var sessionAddr: InetAddress? = null
   // 7.81 C8: true solo si el último handshakeOnce recibió RegionHandshake.
   @Volatile var handshakeOk = false
+  // 7.84: posición y handle del último AgentMovementComplete (Low 250)
+  // VISTO DURANTE EL HANDSHAKE. El sim lo envía como respuesta al
+  // CompleteAgentMovement, dentro del drain de handshakeOnce(), ANTES de
+  // que AgentLoop.start() arranque su bucle: si no se guarda aquí, el
+  // loop no lo ve nunca (UDP sin replay) y la predicción arranca en el
+  // default (128,128,25) con handle=? (reporte 7.83). AgentLoop.start()
+  // inicializa px/py/pz y regionHandle desde aquí.
+  @Volatile var amcPosX = Double.NaN
+  @Volatile var amcPosY = Double.NaN
+  @Volatile var amcPosZ = Double.NaN
+  @Volatile var amcHandle = -1L
+  @Volatile var amcSeenMs = 0L
+  /** Parsea un payload de AgentMovementComplete (misma geometría que el
+   * sniff de AgentLoop: Position en 32, RegionHandle U64 en 56) y lo
+   * guarda en el stash. Devuelve true si la posición era válida. */
+  fun parseMovementCompletePayload(pl: ByteArray): Boolean {
+    return try {
+      var okPos = false
+      if (pl.size >= 44) {
+        val bb = ByteBuffer.wrap(pl, 32, 12).order(ByteOrder.LITTLE_ENDIAN)
+        val x = bb.float
+        val y = bb.float
+        val z = bb.float
+        if (x.isFinite() && y.isFinite() && z.isFinite() && x >= 0f && x <= 256f && y >= 0f && y <= 256f && z >= -100f && z <= 2000f) {
+          amcPosX = x.toDouble()
+          amcPosY = y.toDouble()
+          amcPosZ = z.toDouble()
+          okPos = true
+        }
+      }
+      if (pl.size >= 64) {
+        val handle = ByteBuffer.wrap(pl, 56, 8).order(ByteOrder.LITTLE_ENDIAN).long
+        if (handle != 0L) amcHandle = handle
+      }
+      if (okPos || amcHandle != -1L) amcSeenMs = System.currentTimeMillis()
+      okPos
+    } catch (_: Throwable) { false }
+  }
   fun ensureSessionSock(): DatagramSocket {
     var s = sessionSock
     if (s == null || s.isClosed) {
@@ -109,7 +147,11 @@ object UdpCircuit {
     p.put(uuidBE(agentId))
     p.put(uuidBE(sessionId))
     p.order(ByteOrder.LITTLE_ENDIAN)
-    p.putInt(0)
+    // 7.84: REGION_HANDSHAKE_SUPPORTS_SELF_APPEARANCE (1U << 2 = 0x4,
+    // visor oficial llviewerregion.cpp:3226). Con Flags=0 el sim no
+    // considera al visor compatible con el bake central y no envía el
+    // AvatarAppearance propio: una de las causas del avatar gris.
+    p.putInt(0x4)
     return h + p.array()
   }
   fun ackPacket(seqs: List<Long>): ByteArray {
@@ -421,6 +463,8 @@ object UdpCircuit {
 
   suspend fun handshakeOnce(): String = withContext(Dispatchers.IO) {
     handshakeOk = false
+    // 7.84: el stash del AMC es por sesión (login nuevo = entrada nueva).
+    try { amcPosX = Double.NaN; amcPosY = Double.NaN; amcPosZ = Double.NaN; amcHandle = -1L; amcSeenMs = 0L } catch (_: Throwable) {}
     val s = LoginManager.Session
     if (s.agentId.isBlank() || s.sessionId.isBlank()) return@withContext "UDP FAIL sin sesion: haz LOGIN primero"
     if (s.simIp.isBlank() || s.simPort == 0 || s.circuitCode == 0) return@withContext "UDP FAIL faltan campos sim=" + s.simIp + " sim_port=" + s.simPort + " circuit_fin=" + s.circuitCode.toString().takeLast(4)
@@ -469,7 +513,14 @@ object UdpCircuit {
                 gotHs = true; gotName = "RegionHandshake"
                 try { decode(p.data, p.length)?.let { TerrainComposition.accept(it.payload) } } catch(_: Throwable) {}
               }
-              if (rx.msgId == 0xFFFF00FA.toInt()) gotMv = true
+              if (rx.msgId == 0xFFFF00FA.toInt()) {
+                gotMv = true
+                // 7.84: el AMC llega aquí, durante el drain del handshake
+                // y ANTES de que el loop arranque: guardar su posición y
+                // su handle (si no, se pierden y la predicción arranca en
+                // 128,128,25 con handle=?).
+                try { decode(p.data, p.length)?.let { parseMovementCompletePayload(it.payload) } } catch(_: Throwable) {}
+              }
             } catch(e: java.net.SocketTimeoutException) { break }
           }
         }

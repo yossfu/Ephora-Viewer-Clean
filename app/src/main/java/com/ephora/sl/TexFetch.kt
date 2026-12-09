@@ -23,8 +23,9 @@ import java.util.concurrent.TimeUnit
  * No diagnostic URL probing or synthetic protocol traffic belongs here.
  */
 object TexFetch {
-  // 7.82 C11: 8 workers HTTP (eran 4): la cola de 768 no drenaba nunca.
-  private const val MAX_WORKERS = 8
+  // 7.84 D2: trabajadores según GfxSettings (default 8; el cambio aplica
+  // al reiniciar: el pool se crea una vez en el init).
+  private val maxWorkers: Int = try { GfxSettings.textureWorkers.coerceIn(2, 8) } catch (_: Throwable) { 8 }
   private const val MAX_QUEUE = 768
   private const val MAX_RETRIES = 4
   private const val MAX_BYTES = 16 * 1024 * 1024
@@ -50,21 +51,36 @@ object TexFetch {
   // HTTP 403 agotado: el asset no es accesible por HTTP en esta sesión
   // (CDN lo deniega); no reintentarlo más, UDP es el único rescate.
   private val forbidden = ConcurrentHashMap.newKeySet<String>()
+  // 7.84 A6: el sim dijo ImageNotInDatabase (Low 86) para estos ids
+  // (prefijo de 8 hex, como imgNoDb de AgentLoop): no re-pedirlos por UDP.
+  private val notInDb = ConcurrentHashMap.newKeySet<String>()
+  fun markNotInDb(id8: String) { try { if (id8.length >= 8) notInDb.add(id8.lowercase().take(8)) } catch (_: Throwable) {} }
+  fun isNotInDb(uuid: String): Boolean = try { notInDb.contains(uuid.lowercase().take(8)) } catch (_: Throwable) { false }
   private val workers = ArrayList<Job>()
 
   @Volatile private var httpOk = 0L
   @Volatile private var httpFail = 0L
   @Volatile private var http404 = 0L
   @Volatile private var decodeAccepted = 0L
+  // 7.84 A2: 403 y éxitos por base (deciden si ViewerAsset o GetTexture
+  // es el que deniega).
+  @Volatile private var http403ViewerAsset = 0L
+  @Volatile private var http403GetTexture = 0L
+  @Volatile private var httpOkViewerAsset = 0L
+  @Volatile private var httpOkGetTexture = 0L
   @Volatile private var lastError = "-"
   @Volatile var done = false
     private set
 
+  /** 7.84 D5: trabajadores HTTP en uso (para el panel). */
+  fun workerCount(): Int = try { workers.size } catch (_: Throwable) { 0 }
+  fun workerLimit(): Int = maxWorkers
+
   private val client: okhttp3.OkHttpClient by lazy {
     okhttp3.OkHttpClient.Builder()
       .dispatcher(okhttp3.Dispatcher().apply {
-        maxRequests = MAX_WORKERS
-        maxRequestsPerHost = MAX_WORKERS
+        maxRequests = maxWorkers
+        maxRequestsPerHost = maxWorkers
       })
       .connectTimeout(15, TimeUnit.SECONDS)
       .readTimeout(45, TimeUnit.SECONDS)
@@ -77,7 +93,7 @@ object TexFetch {
   }
 
   init {
-    repeat(MAX_WORKERS) {
+    repeat(maxWorkers) {
       workers += scope.launch { workerLoop() }
     }
   }
@@ -86,6 +102,7 @@ object TexFetch {
     done = false
     notFound.clear()
     forbidden.clear()
+    notInDb.clear()
     retryAt.clear()
     queued.clear()
     queue.clear()
@@ -146,11 +163,11 @@ object TexFetch {
     return added
   }
 
-  private fun textureBaseUrls(): List<String> {
-    val out = LinkedHashSet<String>()
-    try { CapsManager.caps["ViewerAsset"]?.takeIf { it.isNotBlank() }?.let { out.add(it) } } catch (_: Throwable) {}
-    try { CapsManager.caps["GetTexture"]?.takeIf { it.isNotBlank() }?.let { out.add(it) } } catch (_: Throwable) {}
-    return out.toList()
+  private fun textureBaseUrls(): List<Pair<String, String>> {
+    val out = ArrayList<Pair<String, String>>()
+    try { CapsManager.caps["ViewerAsset"]?.takeIf { it.isNotBlank() }?.let { out.add("ViewerAsset" to it) } } catch (_: Throwable) {}
+    try { CapsManager.caps["GetTexture"]?.takeIf { it.isNotBlank() }?.let { out.add("GetTexture" to it) } } catch (_: Throwable) {}
+    return out
   }
 
   private suspend fun workerLoop() {
@@ -196,7 +213,9 @@ object TexFetch {
       if (bases.isEmpty()) return false
       var retryWithFreshCaps = false
 
-      for ((index, base) in bases.withIndex()) {
+      for ((index, named) in bases.withIndex()) {
+      val baseName = named.first
+      val base = named.second
       val url = base.trimEnd('/') + "/?texture_id=" + request.uuid
       try {
         val http = okhttp3.Request.Builder()
@@ -218,7 +237,12 @@ object TexFetch {
             !response.isSuccessful -> {
               httpFail++
               lastError = "HTTP" + response.code
-              if (response.code == 403) saw403 = true
+              // 7.84 A2: 403 por base (el nombre viene de la cap, no del
+              // índice: si una cap falta, el índice 0 no es ViewerAsset).
+              if (response.code == 403) {
+                saw403 = true
+                if (baseName == "ViewerAsset") http403ViewerAsset++ else http403GetTexture++
+              }
               if (response.code == 403 && !refreshed) {
                 retryWithFreshCaps = true
               }
@@ -231,6 +255,7 @@ object TexFetch {
                 lastError = "bad-body=" + body.size
               } else {
                 httpOk++
+                if (baseName == "ViewerAsset") httpOkViewerAsset++ else httpOkGetTexture++
                 val contentType = response.header("Content-Type") ?: "application/octet-stream"
                 if (ImageAssets.acceptHttpTexture(request.uuid, contentType, body)) {
                   decodeAccepted++
@@ -241,7 +266,7 @@ object TexFetch {
                         " bytes=" + body.size +
                         " code=" + response.code +
                         " ct=" + contentType +
-                        " base=" + if (index == 0) "ViewerAsset" else "GetTexture"
+                        " base=" + baseName
                     )
                   } catch (_: Throwable) {}
                   return true
@@ -256,15 +281,18 @@ object TexFetch {
         httpFail++
         lastError = e::class.java.simpleName + ":" + (e.message ?: "").take(120)
       }
-      if (retryWithFreshCaps) break
+      // 7.84 A1: NO hacer break aquí: un 403 en ViewerAsset no impide
+      // probar GetTexture en esta misma pasada. El refresco de caps va
+      // DESPUÉS de recorrer todas las bases, no en medio.
     }
 
     if (retryWithFreshCaps && !refreshed) {
       refreshed = true
-      try {
-        val ok = CapsManager.refreshTextureCaps("HTTP403")
-        if (ok) continue
-      } catch (_: Throwable) {}
+      try { CapsManager.refreshTextureCaps("HTTP403") } catch (_: Throwable) {}
+      // 7.84 A1: tras el refresco (éxito o fallo por limitación de 15 s)
+      // se prueban las bases una vez más: otro fetch concurrente puede
+      // haber refrescado las caps mientras tanto.
+      continue
     }
     // 403 agotado: tras MAX_RETRIES intentos HTTP, el asset no es
     // accesible por HTTP en esta sesión. No reencolarlo más; se loguea
@@ -286,6 +314,10 @@ object TexFetch {
       // 7.82 C15: sin este contador el reporte no distingue "en camino"
       // de "abandonada por 403".
       " forb=" + forbidden.size +
+      // 7.84 A2/A6: 403 y éxitos por base + denegadas por el sim (Low 86).
+      " base403=VA:" + http403ViewerAsset + "/GT:" + http403GetTexture +
+      " baseOk=VA:" + httpOkViewerAsset + "/GT:" + httpOkGetTexture +
+      " nodb=" + notInDb.size +
       " cache=" + ImageAssets.bitmapCount() +
       " last=" + lastError
   }

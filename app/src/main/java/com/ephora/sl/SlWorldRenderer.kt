@@ -51,9 +51,15 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   private var avatarUpper: FloatBuffer? = null
   private var avatarLower: FloatBuffer? = null
   private var avatarHead: FloatBuffer? = null
+  // 7.84 B6: ojos y pestañas (avatar_eye.llm / avatar_eyelashes.llm,
+  // ya descargados por fetchAvatarAssets en cada build).
+  private var avatarEye: FloatBuffer? = null
+  private var avatarEyelashes: FloatBuffer? = null
   private var avatarUpperVerts = 0
   private var avatarLowerVerts = 0
   private var avatarHeadVerts = 0
+  private var avatarEyeVerts = 0
+  private var avatarEyelashesVerts = 0
   private var avatarAssetsLoaded = false
   private var avatarAssetState = "-"
   private var terrain: FloatBuffer? = null
@@ -90,6 +96,19 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   private var lastTouch = 0L
   private var lastDragMs = 0L    // 7.81 C6: último arrastre/pellizco de cámara
   private var lastFrame = 0L
+  // 7.84: ojo REAL del último frame (para GFX-DIAG; antes se imprimía
+  // una fórmula sin cos(pitch) en X/Z, que no era el ojo).
+  private var lastEyeX = 0.0
+  private var lastEyeY = 0.0
+  private var lastEyeZ = 0.0
+  // 7.84 FPS: estructuras reutilizadas entre frames (antes se alocaban
+  // en cada frame: HashMap de objetos, lista de mallas visibles).
+  private val objMapReuse = HashMap<Long, PrimDecoder.Prim>(2048)
+  private val visibleMeshIdsReuse = ArrayList<String>()
+  // 7.84 FPS: scratch reutilizable para el color del drawMesh (antes
+  // floatArrayOf por cara y por objeto, ~4000/frame).
+  private val scratchColor = FloatArray(4)
+  private val scratchWhite = FloatArray(4)
   @Volatile private var firstFrameLatencyMs = -1L
   @Volatile private var glSurfaceCreated = false
   @Volatile private var glSurfaceChanged = false
@@ -123,6 +142,12 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   @Volatile private var frTex = 0
   @Volatile private var frBeige = 0
   @Volatile private var frAvatar = 0
+  // 7.84 C2: objetos que quedan invisibles (sin malla ni forma: el
+  // `continue` final del bucle) y objetos de malla cuya geometría aún no
+  // llegó (meshId no vacío, meshGeometry null). Sin estos contadores no
+  // se sabe si "no se dibuja" es por falta de asset o por otra cosa.
+  @Volatile private var frInvisible = 0
+  @Volatile private var frPendingMesh = 0
   @Volatile private var frMuMesh = "-"
   @Volatile private var frMuShaped = "-"
   @Volatile private var frMuTex = "-"
@@ -132,17 +157,37 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   private var lastFrDiff = 0L
   // 7.83 C17: una cara lista para dibujar en una de las dos pasadas.
   private enum class AlphaReason { NONE, TINT, TEXTURE, UNKNOWN }
-  private data class DrawItem(
-    val buffer: FloatBuffer, val vertexCount: Int,
-    val x: Double, val y: Double, val z: Double,
-    val sx: Float, val sy: Float, val sz: Float,
-    val yaw: Float, val color: FloatArray,
-    val textureUuid: String,
-    val scaleS: Float, val scaleT: Float, val offsetS: Float, val offsetT: Float,
-    val rotation: Float, val texGen: Int, val firstVertex: Int,
-    val qx: Float, val qy: Float, val qz: Float, val qw: Float,
-    val transparent: Boolean, val dist2: Double, val seq: Int
-  )
+  // 7.84 FPS: DrawItem MUTABLE y reutilizable. La 7.83 creaba una
+  // instancia data-class por cara y frame (~4000/frame) + 2 ArrayList +
+  // 1 FramePass: a fps=1 (reporte 7.83) esa alocación es la sospecha
+  // principal. El pool vive en el renderer; cada frame se resetea el
+  // cursor y se reutilizan los objetos del frame anterior. El tinte ya
+  // no es un FloatArray sino 4 floats (r/g/b/a).
+  private class DrawItem {
+    var buffer: FloatBuffer? = null
+    var vertexCount = 0
+    var x = 0.0; var y = 0.0; var z = 0.0
+    var sx = 0f; var sy = 0f; var sz = 0f
+    var yaw = 0f
+    var r = 1f; var g = 1f; var b = 1f; var a = 1f
+    var textureUuid = ""
+    var scaleS = 1f; var scaleT = 1f; var offsetS = 0f; var offsetT = 0f
+    var rotation = 0f; var texGen = 0; var firstVertex = 0
+    var qx = 0f; var qy = 0f; var qz = 0f; var qw = 1f
+    var transparent = false; var dist2 = 0.0; var seq = 0
+  }
+  private val drawItemPool = ArrayList<DrawItem>()
+  private var drawItemCursor = 0
+  private fun obtainDrawItem(): DrawItem {
+    if (drawItemCursor < drawItemPool.size) return drawItemPool[drawItemCursor++]
+    val it = DrawItem()
+    drawItemPool.add(it)
+    drawItemCursor++
+    return it
+  }
+  // 7.84 FPS: comparador estático de la pasada alfa (antes se creaba
+  // uno nuevo con sortWith en cada frame).
+  private val alphaComparator = compareByDescending<DrawItem> { it.dist2 }.thenBy { it.seq }
   // 7.83 C16/C17: estado por frame de las dos pasadas y del snapshot.
   private class FramePass {
     val opaque = ArrayList<DrawItem>()
@@ -154,7 +199,16 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     var alphaUnknown = 0
     var ownSeen = false
     var ownDrawn = false
+    // 7.84 FPS: el FramePass se REUTILIZA (antes `val pass = FramePass()`
+    // por frame). Las listas se limpian; los DrawItem del pool se
+    // rellenan de nuevo por obtainDrawItem().
+    fun reset() {
+      opaque.clear(); alpha.clear(); drawnTex.clear()
+      seq = 0; alphaTint = 0; alphaTex = 0; alphaUnknown = 0
+      ownSeen = false; ownDrawn = false
+    }
   }
+  private val framePass = FramePass()
   private fun probeTex(o: PrimDecoder.Prim): String {
     try {
       for (tf in o.texFaces) {
@@ -189,12 +243,12 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   // base forzada opaca (la ropa/transparencia del avatar es H2).
   private fun enqueueItem(pass: FramePass, eyeX: Double, eyeY: Double, eyeZ: Double,
                           buffer: FloatBuffer?, vertexCount: Int, x: Double, y: Double, z: Double,
-                          sx: Float, sy: Float, sz: Float, yaw: Float, tint: FloatArray, tex: String,
+                          sx: Float, sy: Float, sz: Float, yaw: Float, tintR: Float, tintG: Float, tintB: Float, tintA: Float, tex: String,
                           scaleS: Float, scaleT: Float, offsetS: Float, offsetT: Float, rotation: Float,
                           texGen: Int, firstVertex: Int, qx: Float, qy: Float, qz: Float, qw: Float,
                           kind: Int) {
     val b = buffer ?: return
-    val tintAlpha = if (tint.size >= 4) tint[3] else 1f
+    val tintAlpha = tintA
     val texKind: ImageAssets.AlphaKind? = if (kind == KIND_AVATAR) ImageAssets.AlphaKind.OPAQUE
       else if (tex.isEmpty() || tex == NULL_TEXTURE_UUID) null
       else textureAlphaKindOrNull(tex)
@@ -217,9 +271,20 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     val dx = x - eyeX
     val dy = y - eyeY
     val dz = z - eyeZ
-    val item = DrawItem(b, vertexCount, x, y, z, sx, sy, sz, yaw, tint, tex,
-      scaleS, scaleT, offsetS, offsetT, rotation, texGen, firstVertex,
-      qx, qy, qz, qw, transparent, dx * dx + dy * dy + dz * dz, pass.seq++)
+    // 7.84 FPS: DrawItem del pool (sin `new` por cara).
+    val item = obtainDrawItem()
+    item.buffer = b; item.vertexCount = vertexCount
+    item.x = x; item.y = y; item.z = z
+    item.sx = sx; item.sy = sy; item.sz = sz
+    item.yaw = yaw
+    item.r = tintR; item.g = tintG; item.b = tintB; item.a = tintA
+    item.textureUuid = tex
+    item.scaleS = scaleS; item.scaleT = scaleT; item.offsetS = offsetS; item.offsetT = offsetT
+    item.rotation = rotation; item.texGen = texGen; item.firstVertex = firstVertex
+    item.qx = qx; item.qy = qy; item.qz = qz; item.qw = qw
+    item.transparent = transparent
+    item.dist2 = dx * dx + dy * dy + dz * dz
+    item.seq = pass.seq++
     if (transparent) pass.alpha.add(item) else pass.opaque.add(item)
   }
   // 7.83 C16: cuántas texturas del snapshot aún no tienen bitmap ni GL.
@@ -268,7 +333,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   }
 
   fun frameLine(): String {
-    return "ADV-FRAME pub=" + frPub + " cull=" + frCull + " mesh=" + frMesh + " forma=" + frShaped + " formaTry=" + frShapedTry + " tex=" + frTex + " beige=" + frBeige + " avatar=" + frAvatar + " malla=[" + frMuMesh + "] formaM=[" + frMuShaped + "] texM=[" + frMuTex + "] beigeM=[" + frMuBeige + "] " + frDiffLatch
+    return "ADV-FRAME pub=" + frPub + " cull=" + frCull + " mesh=" + frMesh + " forma=" + frShaped + " formaTry=" + frShapedTry + " tex=" + frTex + " beige=" + frBeige + " avatar=" + frAvatar + " inv=" + frInvisible + " pendMesh=" + frPendingMesh + " pubLine=" + PrimDecoder.pubLast + "/" + PrimDecoder.recsLast + " malla=[" + frMuMesh + "] formaM=[" + frMuShaped + "] texM=[" + frMuTex + "] beigeM=[" + frMuBeige + "] " + frDiffLatch
   }
 
   fun applyMetrics(w: Int, h: Int) { width = w.coerceAtLeast(1); height = h.coerceAtLeast(1) }
@@ -346,7 +411,11 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         val span = kotlin.math.sqrt(dx * dx + dy * dy)
         if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) downSpan = span
         else if (e.actionMasked == MotionEvent.ACTION_MOVE && downSpan > 0f) {
-          orbitDistance = (orbitDistance * (downSpan / span.coerceAtLeast(1f))).coerceIn(3.0, 30.0)
+          // 7.84: ratio por evento acotado [0.8,1.25]: con los dedos
+          // juntos el ratio se dispara y la distancia saltaba a 13 m
+          // (reporte 7.83: ojo a ~13-14 m del target, no 7 m).
+          val ratio = (downSpan / span.coerceAtLeast(1f)).coerceIn(0.8f, 1.25f)
+          orbitDistance = (orbitDistance * ratio).coerceIn(3.0, 30.0)
           downSpan = span
           lastDragMs = now
         }
@@ -355,7 +424,14 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         MotionEvent.ACTION_MOVE -> {
           val dx = e.x - downX; val dy = e.y - downY
           orbitYaw += dx * 0.006
-          orbitPitch = (orbitPitch + dy * 0.004).coerceIn(-0.15, 1.05)
+          // 7.84: orbitYaw envuelto a (-PI,PI] para que no crezca sin
+          // límite con el arrastre (el diagnóstico AU-ENVIA camYaw=962 era
+          // orbitYaw acumulado sin envolver).
+          orbitYaw = Math.atan2(Math.sin(orbitYaw), Math.cos(orbitYaw))
+          // 7.84: piso de pitch -0.15 -> 0.10: el ojo siempre por encima
+          // del target (antes el pitch negativo metía la cámara baja y
+          // parecía mirar a los pies/chamorros desde abajo).
+          orbitPitch = (orbitPitch + dy * 0.004).coerceIn(0.10, 1.05)
           downX = e.x; downY = e.y
           lastDragMs = now
         }
@@ -365,10 +441,28 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     } catch (_: Throwable) {}
   }
   private var lastTap = 0L
+  // 7.84: zoom explícito en pantalla (botones +/−): el pinch no le
+  // funciona a Rerir y no había manera de alejar/acercar. zoomBy(0.8)
+  // acerca, zoomBy(1.25) aleja; zoomReset() vuelve detrás del avatar
+  // (distancia 7 m, pitch 0.30).
+  fun zoomBy(factor: Float) {
+    try {
+      orbitDistance = (orbitDistance * factor).coerceIn(3.0, 30.0)
+      lastDragMs = SystemClock.elapsedRealtime()
+    } catch(_: Throwable) {}
+  }
+  fun zoomReset() {
+    try {
+      orbitDistance = 7.0
+      orbitPitch = 0.30
+      orbitYaw = Math.PI - AgentLoop.avatarYaw.toDouble()
+      lastDragMs = SystemClock.elapsedRealtime()
+    } catch(_: Throwable) {}
+  }
   private fun recenter() {
-    targetX = AgentLoop.px - 128.0
-    targetY = AgentLoop.pz + 1.1
-    targetZ = -(AgentLoop.py - 128.0)
+    // 7.84: recentrar también resetea la órbita (antes solo tocaba el
+    // target, que se sobrescribía cada frame: era un no-op).
+    zoomReset()
   }
 
   override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -426,11 +520,30 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
       GLES20.glUseProgram(program)
       val objects = AgentLoop.objetos
-      // 7.82 C1: el objetivo está a la altura de la pelvis (pies + 1.1 m),
-      // no a la altura de los pies: antes la cámara miraba a los pies y el
-      // avatar quedaba a ras de suelo y fuera de encuadre.
-      val p = AgentLoop.px - 128.0; val q = AgentLoop.pz + 1.1; val r = -(AgentLoop.py - 128.0)
-      targetX = p; targetY = q; targetZ = r
+      // 7.79: el avatar propio se identifica aquí para el filtro de
+      // appearance y para el objetivo de cámara; TODOS los avatares se
+      // dibujan en el bucle de objetos.
+      val ownAvatarRec = try { AgentLoop.ownAvatar() } catch(_: Throwable) { null }
+      // 7.84: el objetivo usa la z REAL del avatar propio (ObjectUpdate),
+      // no la z predicha (cuantizada a pasos de 4 m por el Coarse y nunca
+      // reconciliada en movimiento): el reporte 7.83 mostraba el target
+      // en 1001.1 con los pies en 1001.8 (1.8 m bajo la pelvis). Si el
+      // registro propio no es fresco (<5 s), se usa la predicción. El
+      // objetivo se suaviza hacia el deseado (k=1-exp(-6*dt)) para no
+      // saltar con cada terse.
+      val avRec = ownAvatarRec
+      val avFresh = avRec != null && (System.currentTimeMillis() - avRec.seen) < 5000L
+      val desX = if (avFresh && avRec != null) avRec.x - 128.0 else AgentLoop.px - 128.0
+      val desY = if (avFresh && avRec != null) avRec.z + 1.1 else AgentLoop.pz + 1.1
+      val desZ = if (avFresh && avRec != null) -(avRec.y - 128.0) else -(AgentLoop.py - 128.0)
+      if (lastFrame <= 0L) { targetX = desX; targetY = desY; targetZ = desZ }
+      else {
+        val dtT = ((SystemClock.elapsedRealtime() - lastFrame).coerceIn(0L, 500L)) / 1000.0
+        val kT = 1.0 - kotlin.math.exp(-6.0 * dtT)
+        targetX += (desX - targetX) * kT
+        targetY += (desY - targetY) * kT
+        targetZ += (desZ - targetZ) * kT
+      }
       // 7.81 C6: cámara follow estilo Genshin: con movimiento activo y sin
       // haber arrastrado la cámara en >1.5 s, la órbita tiende a quedar
       // detrás del avatar (orbitYaw -> PI - avatarYaw). Cualquier arrastre
@@ -442,7 +555,11 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
             val target = Math.PI - AgentLoop.avatarYaw.toDouble()
             val d = kotlin.math.atan2(kotlin.math.sin(target - orbitYaw), kotlin.math.cos(target - orbitYaw))
             val dtF = ((nowF - lastFrame).coerceIn(0L, 500L)) / 1000.0
-            orbitYaw += d * (1.0 - kotlin.math.exp(-1.2 * dtF)).coerceIn(0.0, 1.0)
+            // 7.84: el follow era 1.2/s siempre: con el avatar girado >90°
+            // la cámara tardaba demasiado y "rebasaba" al avatar. A 2.5/s
+            // cuando el desfase es grande, 1.2/s para el ajuste fino.
+            val rate = if (kotlin.math.abs(d) > 1.57) 2.5 else 1.2
+            orbitYaw += d * (1.0 - kotlin.math.exp(-rate * dtF)).coerceIn(0.0, 1.0)
           }
         }
       } catch(_: Throwable) {}
@@ -460,6 +577,8 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         eyeTerrainH = th
         if (th.isFinite()) eyeY = maxOf(eyeY, th.toDouble() + 0.5)
       } catch(_: Throwable) {}
+      // 7.84: guardar el ojo REAL (tras el tope de terreno) para GFX-DIAG.
+      try { lastEyeX = eyeX; lastEyeY = eyeY; lastEyeZ = eyeZ } catch(_: Throwable) {}
       Matrix.setLookAtM(camera, 0, eyeX.toFloat(), eyeY.toFloat(), eyeZ.toFloat(), targetX.toFloat(), targetY.toFloat(), targetZ.toFloat(), 0f, 1f, 0f)
       val slEx = eyeX + 128.0
       val slEy = -eyeZ + 128.0
@@ -499,7 +618,11 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         // SL view axis AtAxis.xy = (-cos o, +sin o), the yaw that matches it
         // is PI - orbitYaw (orbitYaw + PI flips the Y sign and the avatar
         // would walk toward the camera instead of away from it).
-        AgentLoop.cameraYaw = (Math.PI - orbitYaw).toFloat()
+        // 7.84: cameraYaw normalizado a (-PI,PI] (orbitYaw ya se envuelve
+        // en onTouch, pero el follow lo acumula: el diagnóstico camYaw=962
+        // era yaw sin normalizar; el yaw real que se envía es el mismo,
+        // solo el diagnóstico se veía mal).
+        AgentLoop.cameraYaw = Math.atan2(Math.sin(Math.PI - orbitYaw), Math.cos(Math.PI - orbitYaw)).toFloat()
       } catch(_: Throwable) {}
       Matrix.multiplyMM(vp, 0, projection, 0, camera, 0)
       drawCount = 0
@@ -514,33 +637,33 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       updateTerrain()
       drawTerrain()
       if (DRAW_WATER_SURFACE) drawWater()
-      // 7.79: el avatar propio se identifica aquí para el filtro de
-      // appearance; TODOS los avatares se dibujan en el bucle de objetos
+      // 7.79: el avatar propio ya se identificó arriba (para el objetivo
+      // de cámara); TODOS los avatares se dibujan en el bucle de objetos
       // (antes solo se dibujaba el más cercano y los demás desaparecían).
-      // El objetivo de cámara no cambia: sigue siendo la posición predicha
-      // (targetX/Y/Z desde AgentLoop.px/py/pz).
-      val ownAvatarRec = try { AgentLoop.ownAvatar() } catch(_: Throwable) { null }
-      val n = objects.size.coerceAtMost(MAX_OBJECTS)
+      val n = objects.size.coerceAtMost(WorldRenderConfig.OBJECT_PUBLISH_BUDGET)
       // Keep rendering bounded by the same progressive interest distance sent to
       // the simulator. This prevents the mobile GPU from processing distant work
       // that is not supposed to be fully streamed yet.
       val renderRadius = minOf(WorldRenderConfig.VISUAL_RADIUS_METERS, WorldRenderConfig.serverFarMeters.toDouble())
       val renderRadius2 = renderRadius * renderRadius
-      val objMap=HashMap<Long,PrimDecoder.Prim>(objects.size)
-      for(o in objects)objMap[o.id]=o
-      val visibleMeshIds=ArrayList<String>()
+      // 7.84 FPS: el mapa de objetos se reutiliza entre frames (antes un
+      // HashMap nuevo por frame).
+      objMapReuse.clear()
+      for(o in objects) objMapReuse[o.id]=o
+      visibleMeshIdsReuse.clear()
       for(i in 0 until n){
         val o=objects[i]
-        val pose=poseOf(o,objMap)
-        val x=pose.x-128.0
-        val z=-(pose.y-128.0)
+        // 7.84 FPS: sin Pose para objetos sin padre (la inmensa mayoría).
+        val pose=if (o.parentId > 0L) poseOf(o,objMapReuse) else null
+        val x=(pose?.x ?: o.x)-128.0
+        val z=-((pose?.y ?: o.y)-128.0)
         val dx=x-eyeX
         val dz=z-eyeZ
         if(o.tipo!=47&&o.meshId.isNotEmpty()&&dx*dx+dz*dz<=renderRadius2) {
-          visibleMeshIds.add(o.meshId)
+          visibleMeshIdsReuse.add(o.meshId)
         }
       }
-      MeshAssets.updateVisibleMeshes(visibleMeshIds)
+      MeshAssets.updateVisibleMeshes(visibleMeshIdsReuse)
       frPub = n
       frCull = 0
       frMesh = 0
@@ -549,6 +672,8 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       frTex = 0
       frBeige = 0
       frAvatar = 0
+      frInvisible = 0
+      frPendingMesh = 0
       var sMeshIds = ""
       var sShapedIds = ""
       var sTexIds = ""
@@ -556,70 +681,91 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       // 7.83 C16/C17: las caras se encolan en la pasada opaca o en la
       // pasada alfa; el snapshot de texturas dibujadas se publica tras
       // completar ambas pasadas.
-      val pass = FramePass()
+      // 7.83 C16/C17: las caras se encolan en la pasada opaca o en la
+      // pasada alfa; el snapshot de texturas dibujadas se publica tras
+      // completar ambas pasadas.
+      // 7.84 FPS: FramePass y pool de DrawItem reutilizados (antes un
+      // FramePass nuevo y ~4000 DrawItem nuevos por frame).
+      framePass.reset()
+      drawItemCursor = 0
+      val pass = framePass
       for (i in 0 until n) {
         val o = objects[i]
-        val pose=poseOf(o,objMap)
-        val x=pose.x-128.0; val y=pose.z; val z=-(pose.y-128.0)
+        // 7.84 FPS: sin Pose para objetos sin padre (la inmensa mayoría):
+        // los campos del registro son la pose.
+        val pose = if (o.parentId > 0L) poseOf(o, objMapReuse) else null
+        val x = (pose?.x ?: o.x) - 128.0
+        val y = pose?.z ?: o.z
+        val z = -((pose?.y ?: o.y) - 128.0)
+        val pqx = pose?.qx ?: o.rotX
+        val pqy = pose?.qy ?: o.rotY
+        val pqz = pose?.qz ?: o.rotZ
+        val pqw = pose?.qw ?: o.rotW
         val dx=x-eyeX; val dz=z-eyeZ
         if (dx*dx+dz*dz > renderRadius2) { try { frCull++ } catch(_: Throwable) {}; continue }
         val sx = o.sx.coerceIn(0.05f, 64f); val sy = o.sy.coerceIn(0.05f, 64f); val sz = o.sz.coerceIn(0.05f, 64f)
         val isAvatar = o.tipo == 47
-        val color = when {
-          isAvatar -> floatArrayOf(0.12f, 0.74f, 0.86f, 1f)
-          o.tex.isNotEmpty() -> floatArrayOf(o.texR, o.texG, o.texB, o.texA)
-          o.tipo == 9 -> floatArrayOf(0.72f, 0.66f, 0.52f, 1f)
-          o.mat == 3 -> floatArrayOf(0.55f, 0.35f, 0.20f, 1f)
-          o.mat == 1 -> floatArrayOf(0.57f, 0.62f, 0.66f, 1f)
-          else -> floatArrayOf(0.66f, 0.63f, 0.58f, 1f)
+        // 7.84 FPS: el tinte son 4 floats, no un FloatArray por objeto.
+        val cr: Float; val cg: Float; val cb: Float; val ca: Float
+        when {
+          isAvatar -> { cr = 0.12f; cg = 0.74f; cb = 0.86f; ca = 1f }
+          o.tex.isNotEmpty() -> { cr = o.texR; cg = o.texG; cb = o.texB; ca = o.texA }
+          o.tipo == 9 -> { cr = 0.72f; cg = 0.66f; cb = 0.52f; ca = 1f }
+          o.mat == 3 -> { cr = 0.55f; cg = 0.35f; cb = 0.20f; ca = 1f }
+          o.mat == 1 -> { cr = 0.57f; cg = 0.62f; cb = 0.66f; ca = 1f }
+          else -> { cr = 0.66f; cg = 0.63f; cb = 0.58f; ca = 1f }
         }
         val isSphere = isAvatar || (o.pathCurve == 0x20 || o.pathCurve == 0x21) && (o.profileCurve and 0x0f) == 0
         val isCylinder = !isSphere && o.pathCurve == 0x10 && (o.profileCurve and 0x0f) == 0
         val mesh = if (isSphere) sphere else if (isCylinder) cylinder else cube
         val vertexCount = if (isSphere) SPHERE_VERTS else if (isCylinder) CYLINDER_VERTS else CUBE_VERTS
         val meshGeometry = if (!isAvatar && o.meshId.isNotEmpty()) MeshAssets.mesh(o.meshId) else null
-        val shaped = if (!isAvatar && o.hasShape) PrimShapes.obtain(PrimShapes.quantize(o.pathCurve, o.profileCurve, o.shPb, o.shPe, o.shPsx, o.shPsy, o.shShx, o.shShy, o.shTw, o.shTwb, o.shRo, o.shTpx, o.shTpy, o.shRev, o.shSk, o.shQb, o.shQe, o.shQh)) else null
+        // 7.84 C1(a): no llamar a obtain() si el objeto es de malla (la
+        // rama shaped exige meshId vacío: el resultado se descartaba y
+        // obtain() reintentaba build() cada frame).
+        val shaped = if (!isAvatar && o.hasShape && o.meshId.isEmpty()) PrimShapes.obtain(PrimShapes.quantize(o.pathCurve, o.profileCurve, o.shPb, o.shPe, o.shPsx, o.shPsy, o.shShx, o.shShy, o.shTw, o.shTwb, o.shRo, o.shTpx, o.shTpy, o.shRev, o.shSk, o.shQb, o.shQe, o.shQh)) else null
         if (!isAvatar && o.meshId.isNotEmpty()) meshReferences++
         try { if (!isAvatar && o.hasShape) frShapedTry++ } catch(_: Throwable) {}
+        // 7.84 FPS: texHit una sola vez por objeto (antes hasta 3).
+        val texH = if (!isAvatar) texHit(o) else false
+        // 7.84 C2: malla pedida pero sin geometría todavía.
+        try { if (!isAvatar && o.meshId.isNotEmpty() && meshGeometry == null) frPendingMesh++ } catch(_: Throwable) {}
         if (isAvatar) frAvatar++
         else if (meshGeometry != null) frMesh++
         else if (shaped != null) frShaped++
-        else if (texHit(o)) frTex++ else frBeige++
+        else if (texH) frTex++ else frBeige++
         try { if (!isAvatar && meshGeometry != null && frMesh <= 3) sMeshIds = sid(sMeshIds, o) } catch(_: Throwable) {}
         try { if (!isAvatar && meshGeometry == null && shaped != null && frShaped <= 3) sShapedIds = sid(sShapedIds, o) } catch(_: Throwable) {}
-        try { if (!isAvatar && meshGeometry == null && shaped == null && texHit(o) && frTex <= 3) sTexIds = sid(sTexIds, o) } catch(_: Throwable) {}
-        try { if (!isAvatar && meshGeometry == null && shaped == null && !texHit(o) && frBeige <= 3) sBeigeIds = sid(sBeigeIds, o) } catch(_: Throwable) {}
+        try { if (!isAvatar && meshGeometry == null && shaped == null && texH && frTex <= 3) sTexIds = sid(sTexIds, o) } catch(_: Throwable) {}
+        try { if (!isAvatar && meshGeometry == null && shaped == null && !texH && frBeige <= 3) sBeigeIds = sid(sBeigeIds, o) } catch(_: Throwable) {}
         if (meshGeometry != null) {
           meshObjects++
           for ((faceIndex, face) in meshGeometry.faces.withIndex()) {
             if (face == null) continue
             val tf = o.texFaces.getOrNull(faceIndex) ?: o.texFaces.firstOrNull()
             val tex = tf?.uuid?.takeUnless { it == NULL_TEXTURE_UUID } ?: o.tex
-            val tint = if (tf != null) floatArrayOf(tf.r, tf.g, tf.b, tf.a) else color
-            enqueueItem(pass, eyeX, eyeY, eyeZ, face.vertices, face.vertexCount, x, y, z, sx, sy, sz, o.yaw, tint, tex,
+            enqueueItem(pass, eyeX, eyeY, eyeZ, face.vertices, face.vertexCount, x, y, z, sx, sy, sz, o.yaw, tf?.r ?: cr, tf?.g ?: cg, tf?.b ?: cb, tf?.a ?: ca, tex,
               tf?.scaleS ?: o.texScaleS, tf?.scaleT ?: o.texScaleT,
               tf?.offsetS ?: o.texOffsetS, tf?.offsetT ?: o.texOffsetT, tf?.rotation ?: o.texRotation,
-              tf?.texGen ?: 0, 0, pose.qx, pose.qy, pose.qz, pose.qw, KIND_OBJECT)
+              tf?.texGen ?: 0, 0, pqx, pqy, pqz, pqw, KIND_OBJECT)
           }
         } else if (o.meshId.isEmpty() && shaped != null) {
           val face0 = o.texFaces.firstOrNull()
           if (shaped.faceRanges.isEmpty()) {
             val tex0 = face0?.uuid?.takeUnless { it == NULL_TEXTURE_UUID } ?: o.tex
-            val tint0 = if (face0 != null) floatArrayOf(face0.r, face0.g, face0.b, face0.a) else color
-            enqueueItem(pass, eyeX, eyeY, eyeZ, shaped.buf, shaped.count, x, y, z, sx, sy, sz, o.yaw, tint0, tex0,
+            enqueueItem(pass, eyeX, eyeY, eyeZ, shaped.buf, shaped.count, x, y, z, sx, sy, sz, o.yaw, face0?.r ?: cr, face0?.g ?: cg, face0?.b ?: cb, face0?.a ?: ca, tex0,
               face0?.scaleS ?: o.texScaleS, face0?.scaleT ?: o.texScaleT,
               face0?.offsetS ?: o.texOffsetS, face0?.offsetT ?: o.texOffsetT,
-              face0?.rotation ?: o.texRotation, face0?.texGen ?: 0, 0, pose.qx, pose.qy, pose.qz, pose.qw, KIND_OBJECT)
+              face0?.rotation ?: o.texRotation, face0?.texGen ?: 0, 0, pqx, pqy, pqz, pqw, KIND_OBJECT)
           } else {
             for (range in shaped.faceRanges) {
               val tf = o.texFaces.getOrNull(range.primFace) ?: face0
               val tex = tf?.uuid?.takeUnless { it == NULL_TEXTURE_UUID } ?: o.tex
-              val tint = if (tf != null) floatArrayOf(tf.r, tf.g, tf.b, tf.a) else color
-              enqueueItem(pass, eyeX, eyeY, eyeZ, shaped.buf, range.vertexCount, x, y, z, sx, sy, sz, o.yaw, tint, tex,
+              enqueueItem(pass, eyeX, eyeY, eyeZ, shaped.buf, range.vertexCount, x, y, z, sx, sy, sz, o.yaw, tf?.r ?: cr, tf?.g ?: cg, tf?.b ?: cb, tf?.a ?: ca, tex,
                 tf?.scaleS ?: o.texScaleS, tf?.scaleT ?: o.texScaleT,
                 tf?.offsetS ?: o.texOffsetS, tf?.offsetT ?: o.texOffsetT,
                 tf?.rotation ?: o.texRotation, tf?.texGen ?: 0, range.firstVertex,
-                pose.qx, pose.qy, pose.qz, pose.qw, KIND_OBJECT)
+                pqx, pqy, pqz, pqw, KIND_OBJECT)
             }
           }
         } else if (isAvatar) {
@@ -632,6 +778,9 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
           // shape or mesh LOD is decoded, keep it pending/invisible. This avoids
           // the misleading “all cubes” scene and lets the world converge to the
           // actual Second Life geometry as assets arrive.
+          // 7.84 C2: contar los invisibles (antes el `continue` no dejaba
+          // marca y no se sabía cuántos objetos no se dibujaban).
+          try { frInvisible++ } catch(_: Throwable) {}
           continue
         }
       }
@@ -645,7 +794,8 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
-        pass.alpha.sortWith(compareByDescending<DrawItem> { it.dist2 }.thenBy { it.seq })
+        // 7.84 FPS: comparador estático (antes uno nuevo por frame).
+        pass.alpha.sortWith(alphaComparator)
         for (item in pass.alpha) drawMesh(item)
       } finally {
         GLES20.glDepthMask(true)
@@ -721,11 +871,15 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     // A missing streaming texture must not turn a valid object into black.
     // Keep the real TextureEntry tint whenever the texture actually uploaded;
     // otherwise use white so the geometry remains visible until the asset arrives.
+    // 7.84 FPS: el blanco también usa un scratch reutilizable (antes un
+    // floatArrayOf por drawMesh con textura faltante).
     val effectiveColor = if (textureUuid.isNotEmpty() && texId == 0) {
       // 7.83 C17: placeholder blanco con el alfa del tinte cuando falta
       // la textura (antes forzaba alfa 1 y una cara transparente se veía
       // blanca opaca). El tinte opaco sigue dando blanco opaco.
-      floatArrayOf(1f, 1f, 1f, if (transparent) color[3] else 1f)
+      scratchWhite[0] = 1f; scratchWhite[1] = 1f; scratchWhite[2] = 1f
+      scratchWhite[3] = if (transparent) color[3] else 1f
+      scratchWhite
     } else {
       color
     }
@@ -754,7 +908,10 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     drawCount++
   }
   private fun drawMesh(item: DrawItem) {
-    drawMesh(item.buffer, item.vertexCount, item.x, item.y, item.z, item.sx, item.sy, item.sz, item.yaw, item.color,
+    // 7.84 FPS: el color va en el scratch reutilizable (el DrawItem ya
+    // no lleva FloatArray).
+    scratchColor[0] = item.r; scratchColor[1] = item.g; scratchColor[2] = item.b; scratchColor[3] = item.a
+    drawMesh(item.buffer, item.vertexCount, item.x, item.y, item.z, item.sx, item.sy, item.sz, item.yaw, scratchColor,
       item.textureUuid, item.scaleS, item.scaleT, item.offsetS, item.offsetT, item.rotation, item.texGen,
       item.firstVertex, item.qx, item.qy, item.qz, item.qw, item.transparent)
   }
@@ -835,15 +992,21 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       val up = make("avatar_upper_body.llm")
       val lo = make("avatar_lower_body.llm")
       val he = make("avatar_head.llm")
+      // 7.84 B6: ojos y pestañas (la baked de ojos ya se parsea en
+      // AvatarAppearanceState: TEX_EYES_BAKED=11).
+      val ey = make("avatar_eye.llm")
+      val el = make("avatar_eyelashes.llm")
       avatarUpper = up.first; avatarUpperVerts = up.second
       avatarLower = lo.first; avatarLowerVerts = lo.second
       avatarHead = he.first; avatarHeadVerts = he.second
+      avatarEye = ey.first; avatarEyeVerts = ey.second
+      avatarEyelashes = el.first; avatarEyelashesVerts = el.second
       // 7.82 C7: diagnóstico del .llm — vértices y rango Z por malla (tras
       // el C6 deben ser Z 0..1.87 sobre los pies) y la cabecera leída
       // (pos/scale/rot). Si un día el asset trae scale != 1 o rot != 0,
       // se verá aquí antes de tocar nada.
       val ref = up.third ?: he.third ?: lo.third
-      avatarAssetState = "head=" + he.second + " z=[" + meshZRange(he.third) + "] upper=" + up.second + " z=[" + meshZRange(up.third) + "] lower=" + lo.second + " z=[" + meshZRange(lo.third) + "] pos=" + vec3Str(ref?.posOffset) + " scale=" + vec3Str(ref?.scale) + " rot=" + vec3Str(ref?.rotAngles)
+      avatarAssetState = "head=" + he.second + " z=[" + meshZRange(he.third) + "] upper=" + up.second + " z=[" + meshZRange(up.third) + "] lower=" + lo.second + " z=[" + meshZRange(lo.third) + "] eye=" + ey.second + " lash=" + el.second + " pos=" + vec3Str(ref?.posOffset) + " scale=" + vec3Str(ref?.scale) + " rot=" + vec3Str(ref?.rotAngles)
     } catch (e: Throwable) {
       avatarAssetState = "error=" + e.javaClass.simpleName
     }
@@ -882,7 +1045,6 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     val x = av.x - 128.0
     val y = av.z
     val z = -(av.y - 128.0)
-    val neutral = floatArrayOf(1f, 1f, 1f, 1f)
     // 7.79: baked por agente. Si el rec tiene UUID (full/comp), se usan SUS
     // baked; si no (solo terse) y es el avatar propio, las del singleton
     // (que solo guarda la appearance propia); si no, sin textura (blanco).
@@ -897,18 +1059,30 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     val upperTex = tex(AvatarAppearanceState.TEX_UPPER_BAKED)
     val lowerTex = tex(AvatarAppearanceState.TEX_LOWER_BAKED)
     val headTex = tex(AvatarAppearanceState.TEX_HEAD_BAKED)
+    val eyesTex = tex(AvatarAppearanceState.TEX_EYES_BAKED)
     if (isOwn) pass.ownSeen = true
     var enqueued = false
     if (avatarUpper != null && avatarUpperVerts > 0) {
-      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarUpper, avatarUpperVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, upperTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
+      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarUpper, avatarUpperVerts, x, y, z, 1f, 1f, 1f, av.yaw, 1f, 1f, 1f, 1f, upperTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
       enqueued = true
     }
     if (avatarLower != null && avatarLowerVerts > 0) {
-      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarLower, avatarLowerVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, lowerTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
+      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarLower, avatarLowerVerts, x, y, z, 1f, 1f, 1f, av.yaw, 1f, 1f, 1f, 1f, lowerTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
       enqueued = true
     }
     if (avatarHead != null && avatarHeadVerts > 0) {
-      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarHead, avatarHeadVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, headTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
+      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarHead, avatarHeadVerts, x, y, z, 1f, 1f, 1f, av.yaw, 1f, 1f, 1f, 1f, headTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
+      enqueued = true
+    }
+    // 7.84 B6: ojos y pestañas con la baked de ojos (TEX_EYES_BAKED).
+    // Sin bake llegan blancos como el resto del avatar; con bake, los
+    // ojos dejan de ser gris liso.
+    if (avatarEye != null && avatarEyeVerts > 0) {
+      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarEye, avatarEyeVerts, x, y, z, 1f, 1f, 1f, av.yaw, 1f, 1f, 1f, 1f, eyesTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
+      enqueued = true
+    }
+    if (avatarEyelashes != null && avatarEyelashesVerts > 0) {
+      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarEyelashes, avatarEyelashesVerts, x, y, z, 1f, 1f, 1f, av.yaw, 1f, 1f, 1f, 1f, eyesTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
       enqueued = true
     }
     if (isOwn && enqueued) pass.ownDrawn = true
@@ -1070,7 +1244,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     val v = compile(GLES20.GL_VERTEX_SHADER, vs); val f = compile(GLES20.GL_FRAGMENT_SHADER, fs); val p = GLES20.glCreateProgram()
     GLES20.glAttachShader(p,v); GLES20.glAttachShader(p,f); GLES20.glLinkProgram(p); val ok = IntArray(1); GLES20.glGetProgramiv(p,GLES20.GL_LINK_STATUS,ok,0); if (ok[0] == 0) throw IllegalStateException(GLES20.glGetProgramInfoLog(p)); GLES20.glDeleteShader(v); GLES20.glDeleteShader(f); return p
   }
-  fun gfxLine(): String = "GFX-DIAG backend=GLES fps=$fps firstFrameMs=$firstFrameLatencyMs surfaceCreated=" + (if (glSurfaceCreated) "si" else "no") + " surfaceChanged=" + (if (glSurfaceChanged) "si" else "no") + " holderValid=" + (if (try { view?.holder?.surface?.isValid == true } catch (_: Throwable) { false }) "si" else "no") + " shown=" + (if (try { view?.isShown == true } catch (_: Throwable) { false }) "si" else "no") + " obj=$sceneObjects meshRef=$meshReferences meshReady=$meshObjects tex=" + texturedObjects + " terrainTex=" + (if (terrainTextureUuid.isNotEmpty()) terrainTextureUuid.take(8) else "-") + " terrainGpu=$terrainGpuTextures terrainBmp=$terrainBitmapHits/$terrainBitmapMisses" + " cacheGPU=" + glTextures.size + " draws=$drawCount passes=" + lastPassOpaque + "/" + lastPassAlpha + " alphaWhy=tint:" + lastAlphaTint + ",tex:" + lastAlphaTex + ",unknown:" + lastAlphaUnknown + " avatar=" + ownAvatarFrameState + " drawnTex=" + lastDrawnTexCount + " drawnMiss=" + drawnMissCount() + " snapAgeMs=" + drawnSnapAgeMs() + " glUploadFail=" + glUploadFail + " lastGlErr=" + lastGlErr + " npot=" + npotCount + " water=" + (if (DRAW_WATER_SURFACE) "on" else "off") + " frameAgeMs=" + frameAgeMs() + " startOk=" + (if (startOk) "si" else "no") + " fase=$lastFase initErr=" + (initError ?: "-") + " eye=" + "%.1f,%.1f,%.1f".format(targetX + cos(orbitYaw)*orbitDistance, targetY + sin(orbitPitch)*orbitDistance, targetZ + sin(orbitYaw)*orbitDistance) + " target=" + "%.1f,%.1f,%.1f".format(targetX,targetY,targetZ) + " terrEye=" + (if (eyeTerrainH.isFinite()) "%.1f".format(eyeTerrainH) else "-") + " " + TerrainComposition.status() + " " + ImageAssets.status() + " " + TexFetch.status() + " " + MeshAssets.status() + " " + PrimShapes.status()
+  fun gfxLine(): String = "GFX-DIAG backend=GLES fps=$fps firstFrameMs=$firstFrameLatencyMs surfaceCreated=" + (if (glSurfaceCreated) "si" else "no") + " surfaceChanged=" + (if (glSurfaceChanged) "si" else "no") + " holderValid=" + (if (try { view?.holder?.surface?.isValid == true } catch (_: Throwable) { false }) "si" else "no") + " shown=" + (if (try { view?.isShown == true } catch (_: Throwable) { false }) "si" else "no") + " obj=$sceneObjects meshRef=$meshReferences meshReady=$meshObjects tex=" + texturedObjects + " terrainTex=" + (if (terrainTextureUuid.isNotEmpty()) terrainTextureUuid.take(8) else "-") + " terrainGpu=$terrainGpuTextures terrainBmp=$terrainBitmapHits/$terrainBitmapMisses" + " cacheGPU=" + glTextures.size + " draws=$drawCount passes=" + lastPassOpaque + "/" + lastPassAlpha + " alphaWhy=tint:" + lastAlphaTint + ",tex:" + lastAlphaTex + ",unknown:" + lastAlphaUnknown + " avatar=" + ownAvatarFrameState + " drawnTex=" + lastDrawnTexCount + " drawnMiss=" + drawnMissCount() + " snapAgeMs=" + drawnSnapAgeMs() + " glUploadFail=" + glUploadFail + " lastGlErr=" + lastGlErr + " npot=" + npotCount + " water=" + (if (DRAW_WATER_SURFACE) "on" else "off") + " frameAgeMs=" + frameAgeMs() + " startOk=" + (if (startOk) "si" else "no") + " fase=$lastFase initErr=" + (initError ?: "-") + " eye=" + "%.1f,%.1f,%.1f".format(lastEyeX, lastEyeY, lastEyeZ) + " camDist=" + "%.1f".format(orbitDistance) + " target=" + "%.1f,%.1f,%.1f".format(targetX,targetY,targetZ) + " terrEye=" + (if (eyeTerrainH.isFinite()) "%.1f".format(eyeTerrainH) else "-") + " " + TerrainComposition.status() + " " + ImageAssets.status() + " " + TexFetch.status() + " " + MeshAssets.status() + " " + PrimShapes.status()
   fun sunState(): String = "WORLD-SCENE backend=GLES mesh=real-sl avatarMesh=" + avatarAssetState + " terrainPatches=" + TerrainMesh.patchesGot()
   fun frameAgeMs(): Long = if (lastFrame > 0L) (SystemClock.elapsedRealtime() - lastFrame).coerceAtLeast(0L) else -1L
   fun touchAgeMs(): Long = if (lastTouch > 0L) (SystemClock.elapsedRealtime() - lastTouch).coerceAtLeast(0L) else -1L
@@ -1094,7 +1268,9 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     private const val DRAW_WATER_SURFACE = false
     private const val TERRAIN_RES = 129
     private const val TERRAIN_STEP = 2
-    private const val MAX_OBJECTS = WorldRenderConfig.OBJECT_PUBLISH_BUDGET
+    // 7.84: MAX_OBJECTS era una const que copiaba OBJECT_PUBLISH_BUDGET
+    // en tiempo de compilación; el panel de gráficos lo cambia en caliente
+    // y la const no se enteraba. Se lee WorldRenderConfig directamente.
     private const val NULL_TEXTURE_UUID = "00000000-0000-0000-0000-000000000000"
     private const val KIND_OBJECT = 0
     private const val KIND_AVATAR = 1

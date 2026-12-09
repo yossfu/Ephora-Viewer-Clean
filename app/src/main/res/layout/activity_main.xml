@@ -247,6 +247,28 @@
                     android:textColor="#22D3EE"
                     android:background="@drawable/btn_circle_toggle" />
 
+                <!-- 7.84: zoom explícito en pantalla (+/−): el pinch no le
+                     funciona a Rerir y no había manera de alejar/acercar. -->
+                <Button
+                    android:id="@+id/btnZoomIn"
+                    android:layout_width="@dimen/action_btn"
+                    android:layout_height="@dimen/action_btn"
+                    android:layout_marginTop="10dp"
+                    android:text="+"
+                    android:textSize="20sp"
+                    android:textColor="#22D3EE"
+                    android:background="@drawable/btn_circle" />
+
+                <Button
+                    android:id="@+id/btnZoomOut"
+                    android:layout_width="@dimen/action_btn"
+                    android:layout_height="@dimen/action_btn"
+                    android:layout_marginTop="10dp"
+                    android:text="-"
+                    android:textSize="20sp"
+                    android:textColor="#22D3EE"
+                    android:background="@drawable/btn_circle" />
+
             </LinearLayout>
 
             <include

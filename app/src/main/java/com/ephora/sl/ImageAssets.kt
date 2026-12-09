@@ -25,8 +25,10 @@ object ImageAssets {
   // 7.82 C12: 384 bitmaps (eran 192): con 256 texturas en ventana, 192
   // huecos garantizaban expulsar cada textura antes de verse (631
   // evictions en 140 s en el reporte 7.78).
-  private const val MAX_BITMAPS = 384
-  private const val MAX_RAW_BYTES = 32L * 1024L * 1024L
+  // 7.84 D2: el límite de bitmaps y de bytes raw lo decide el panel de
+  // gráficos (GfxSettings.textureCacheBitmaps, default 384 ≈ 32 MB).
+  fun maxBitmaps(): Int = try { GfxSettings.textureCacheBitmaps.coerceIn(64, 2048) } catch(_: Throwable) { 384 }
+  fun maxRawBytes(): Long = try { GfxSettings.textureCacheBitmaps.toLong() * 85_000L } catch(_: Throwable) { 32L * 1024L * 1024L }
   private const val MAX_PENDING = 16
   private const val UDP_STALL_MS = 12_000L
   private const val UDP_RETRY_MS = 8_000L
@@ -100,7 +102,7 @@ object ImageAssets {
   // LRU recicla el bitmap como antes.
   private val bitmaps = object : LinkedHashMap<String, CachedBitmap>(128, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedBitmap>): Boolean {
-      if (size > MAX_BITMAPS) {
+      if (size > maxBitmaps()) {
         try { eldest.value.bitmap.recycle() } catch (_: Throwable) {}
         return true
       }
@@ -248,7 +250,26 @@ object ImageAssets {
       decodeToBitmapSync(key, data)
     } else {
       try {
-        val bm = BitmapFactory.decodeByteArray(data, 0, data.size)
+        // 7.84 D2: calidad (resolución máxima de decodificación). En el
+        // camino BitmapFactory el downscale es inSampleSize (potencia de
+        // 2, sin escalar a mano); en el camino J2C se escala tras
+        // decodificar (el decodificador nativo no tiene punto de downscale).
+        val maxDim = try { GfxSettings.maxTextureDimension() } catch(_: Throwable) { 1024 }
+        val bm = if (maxDim >= 1024) {
+          BitmapFactory.decodeByteArray(data, 0, data.size)
+        } else {
+          val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+          BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+          val biggest = maxOf(bounds.outWidth, bounds.outHeight)
+          var sample = 1
+          while (biggest / sample > maxDim) sample *= 2
+          if (sample > 1) {
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(data, 0, data.size, opts)
+          } else {
+            BitmapFactory.decodeByteArray(data, 0, data.size)
+          }
+        }
         // 7.83 C17: alfa real medido sobre el bitmap decodificado.
         if (bm != null) CachedBitmap(bm, classifyBitmap(bm)) else null
       } catch (_: Throwable) { null }
@@ -260,14 +281,33 @@ object ImageAssets {
     // quedaba como "no descargada" para siempre).
     val entry = bitmap ?: if (!looksJ2k) decodeToBitmapSync(key, data) else null
     if (entry == null) return false
-    val decoded = entry.bitmap
+    // 7.84 D2: el bitmap J2C sale a tamaño completo del decodificador
+    // nativo; si la calidad pide menos, se escala aquí y se vuelve a
+    // clasificar el alfa (el escalado puede cambiarlo).
+    var finalEntry = entry
+    try {
+      val maxDim = GfxSettings.maxTextureDimension()
+      val bw = entry.bitmap.width
+      val bh = entry.bitmap.height
+      if (bw > maxDim || bh > maxDim) {
+        val scale = maxDim.toFloat() / maxOf(bw, bh).toFloat()
+        val nw = maxOf(1, (bw * scale).toInt())
+        val nh = maxOf(1, (bh * scale).toInt())
+        val scaled = Bitmap.createScaledBitmap(entry.bitmap, nw, nh, true)
+        if (scaled != null && scaled !== entry.bitmap) {
+          try { entry.bitmap.recycle() } catch(_: Throwable) {}
+          finalEntry = CachedBitmap(scaled, classifyBitmap(scaled))
+        }
+      }
+    } catch(_: Throwable) {}
+    val decoded = finalEntry.bitmap
 
     synchronized(this) {
       if (bitmaps.containsKey(key)) {
         try { decoded.recycle() } catch (_: Throwable) {}
         return true
       }
-      bitmaps[key] = entry
+      bitmaps[key] = finalEntry
       httpCompleteCount++
       decodedCount++
       lastResult = "ok:" + key + ":" + decoded.width + "x" + decoded.height + ":http"
@@ -360,7 +400,7 @@ object ImageAssets {
     val old = raw.put(uuid, data)
     if (old != null) rawBytes -= old.size.toLong()
     rawBytes += data.size.toLong()
-    while (rawBytes > MAX_RAW_BYTES && raw.isNotEmpty()) {
+    while (rawBytes > maxRawBytes() && raw.isNotEmpty()) {
       val first = raw.entries.first()
       if (first.key == uuid && raw.size == 1) break
       rawBytes -= first.value.size.toLong()

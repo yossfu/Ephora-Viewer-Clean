@@ -59,6 +59,12 @@ object AvatarAppearanceState {
     private set
   @Volatile var lastRxMs: Long = 0L
     private set
+  // 7.84 B4: última appearance recibida de OTRO agente (la propia es
+  // lastRxMs) + appearances que fallaron al parsear.
+  @Volatile var lastRxOtherMs: Long = 0L
+    private set
+  @Volatile var acceptFail: Long = 0L
+    private set
   @Volatile private var faces: List<String> = emptyList()
   @Volatile private var attachments: List<Attachment> = emptyList()
   // 7.79: appearances por agente (UUID en minúsculas -> caras). El singleton
@@ -114,6 +120,7 @@ object AvatarAppearanceState {
   fun status(): String {
     val nonEmpty = faces.count { it.isNotEmpty() && it != NULL_UUID }
     val ph = placeholderFaces()
+    val agents = try { synchronized(facesByAgent) { facesByAgent.size } } catch (_: Throwable) { -1 }
     return "AVATAR-APP id=" + avatarId.take(8) +
       " appearance=" + appearanceVersion +
       " cof=" + cofVersion +
@@ -121,6 +128,9 @@ object AvatarAppearanceState {
       " tex=" + nonEmpty +
       " attach=" + attachments.size +
       " rx=" + if (lastRxMs == 0L) "-" else (System.currentTimeMillis() - lastRxMs).toString() + "ms" +
+      " rxOtro=" + if (lastRxOtherMs == 0L) "-" else (System.currentTimeMillis() - lastRxOtherMs).toString() + "ms" +
+      " agents=" + agents +
+      " appFail=" + acceptFail +
       (if (ph.isEmpty()) "" else " bakedPh=" + ph.joinToString(","))
   }
 
@@ -153,22 +163,25 @@ object AvatarAppearanceState {
       " lower=" + s(TEX_LOWER_BAKED) +
       " eyes=" + s(TEX_EYES_BAKED) +
       " tex=" + faces.count { it.isNotEmpty() && it != NULL_UUID } +
-      " rx=" + if (lastRxMs == 0L) "-" else (System.currentTimeMillis() - lastRxMs).toString() + "ms"
+      " rx=" + if (lastRxMs == 0L) "-" else (System.currentTimeMillis() - lastRxMs).toString() + "ms" +
+      " rxOtro=" + if (lastRxOtherMs == 0L) "-" else (System.currentTimeMillis() - lastRxOtherMs).toString() + "ms" +
+      " agents=" + (try { synchronized(facesByAgent) { facesByAgent.size } } catch (_: Throwable) { -1 }) +
+      " appFail=" + acceptFail
   }
 
   fun accept(payload: ByteArray): String? {
     return try {
       var o = 0
-      if (payload.size < 19) return null
+      if (payload.size < 19) { try { acceptFail++ } catch(_: Throwable) {}; return null }
       val id = uuidString(payload, o)
       o += 16
       val trial = (payload[o].toInt() and 0xFF) != 0
       o++
 
-      if (o + 2 > payload.size) return null
+      if (o + 2 > payload.size) { try { acceptFail++ } catch(_: Throwable) {}; return null }
       val teLen = u16(payload, o)
       o += 2
-      if (teLen < 0 || o + teLen > payload.size) return null
+      if (teLen < 0 || o + teLen > payload.size) { try { acceptFail++ } catch(_: Throwable) {}; return null }
       val te = payload.copyOfRange(o, o + teLen)
       o += teLen
 
@@ -248,6 +261,11 @@ object AvatarAppearanceState {
       // aplicaban como texturas normales: la "textura bake").
       val ownId = try { LoginManager.Session.agentId } catch(_: Throwable) { "" }
       val isOwn = ownId.isBlank() || id.equals(ownId, ignoreCase = true)
+      // 7.84 B4: la recepción se registra para TODOS los agentes (antes
+      // lastRxMs solo se actualizaba para el propio, tras el early-return:
+      // un avatar ajeno nunca dejaba marca y el bake parecía no llegar).
+      val nowRx = System.currentTimeMillis()
+      if (isOwn) lastRxMs = nowRx else lastRxOtherMs = nowRx
       if (!isOwn) {
         return "AVATAR-APP otro id=" + id.take(8) + " (guardado, no es el propio)"
       }
@@ -263,9 +281,11 @@ object AvatarAppearanceState {
       textureEntryLength = teLen
       faces = parsedFaces
       attachments = att
-      lastRxMs = System.currentTimeMillis()
+      // 7.84 B4: lastRxMs ya se actualizó arriba, antes del early-return
+      // de los no-propios (antes solo llegaba aquí el propio).
       status()
     } catch (_: Throwable) {
+      try { acceptFail++ } catch(_: Throwable) {}
       null
     }
   }

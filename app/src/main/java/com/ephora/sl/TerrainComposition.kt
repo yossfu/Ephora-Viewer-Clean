@@ -10,6 +10,15 @@ object TerrainComposition {
   // La app lo descartaba; el reporte necesita region=<nombre|?>.
   @Volatile var regionName: String = ""
     private set
+  // 7.84: bake central de la región (RegionHandshake, RegionInfo4,
+  // RegionProtocols U64 bit 0). Known=false = el handshake no trajo (o no
+  // se pudo leer) el bloque RegionInfo4; el bake no se decide por él.
+  @Volatile var centralBake: Boolean = false
+    private set
+  @Volatile var centralBakeKnown: Boolean = false
+    private set
+  @Volatile var regionProtocols: Long = 0L
+    private set
   @Volatile var lastError: String? = null
     private set
 
@@ -18,6 +27,9 @@ object TerrainComposition {
     starts = emptyList()
     ranges = emptyList()
     regionName = ""
+    centralBake = false
+    centralBakeKnown = false
+    regionProtocols = 0L
     lastError = null
   }
 
@@ -28,7 +40,7 @@ object TerrainComposition {
   fun baseTexture(): String = details.firstOrNull { it != NULL_UUID }.orEmpty()
   fun status(): String {
     val ids = details.filter { it != NULL_UUID }.map { it.take(8) }
-    return "TERRAIN-TEX ids=${ids.size} base=${baseTexture().take(8).ifEmpty { "-" }} all=${if (ids.isEmpty()) "-" else ids.joinToString(",")} bands=${starts.size}/4 err=${lastError ?: "-"}"
+    return "TERRAIN-TEX ids=${ids.size} base=${baseTexture().take(8).ifEmpty { "-" }} all=${if (ids.isEmpty()) "-" else ids.joinToString(",")} bands=${starts.size}/4 err=${lastError ?: "-"} bake=${if (!centralBakeKnown) "?" else if (centralBake) "si" else "no"}"
   }
 
   /** RegionHandshake: parse the fixed RegionInfo block after LLUDP message ID removal. */
@@ -67,6 +79,34 @@ object TerrainComposition {
       ranges = rs
       regionName = simName
       lastError = null
+      // 7.84: RegionInfo4 (tras RegionInfo2 y RegionInfo3): bit 0 de
+      // RegionProtocols = la región soporta bake central
+      // (message_template.msg:3174-3177; visor oficial llviewerregion.cpp:
+      // mCentralBakeVersion = region_protocols & 1). Parseo indulgente:
+      // si el payload se acaba antes, el terreno ya está guardado y el
+      // bake queda como desconocido (no se invalida el handshake).
+      try {
+        // RegionInfo2: RegionID LLUUID (16).
+        skip(16)
+        // RegionInfo3: CPUClassID S32 (4) + CPURatio S32 (4) + 3 strings Var1.
+        skip(4)
+        skip(4)
+        repeat(3) {
+          val sl = readU8()
+          skip(sl)
+        }
+        // RegionInfo4 Variable: count U8 + entradas de 16 B
+        // (RegionFlagsExtended U64 + RegionProtocols U64).
+        val count4 = readU8()
+        if (count4 >= 1) {
+          skip(8) // RegionFlagsExtended
+          val proto = java.nio.ByteBuffer.wrap(payload, p, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+          p += 8
+          regionProtocols = proto
+          centralBake = (proto and 1L) != 0L
+          centralBakeKnown = true
+        }
+      } catch (_: Throwable) {}
       return status()
     } catch (e: Throwable) {
       lastError = e.message ?: e.javaClass.simpleName

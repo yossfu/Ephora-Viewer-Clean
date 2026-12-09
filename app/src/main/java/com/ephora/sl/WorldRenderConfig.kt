@@ -7,11 +7,13 @@ package com.ephora.sl
  */
 object WorldRenderConfig {
   const val START_FAR_METERS = 64f
-  const val TARGET_FAR_METERS = 128f
+  // 7.84 D2: estos cinco ya no son const: los gobierna GfxSettings
+  // (panel Config). Se leen en caliente en cada frame/publish/kick.
+  @Volatile var TARGET_FAR_METERS = 128f
   const val FAR_STEP_SECONDS = 1000L
   const val FAR_STEP_FRACTION = 0.10f
 
-  const val VISUAL_RADIUS_METERS = 128.0
+  @Volatile var VISUAL_RADIUS_METERS = 128.0
   // 7.82 C11: ventana de texturas 256 (era 512): solo lo cercano
   // primero; lo lejano llega después por el avance de Far.
   const val TEXTURE_IDS_WINDOW = 256
@@ -19,10 +21,21 @@ object WorldRenderConfig {
   // 7.83 C16: edad máxima de un snapshot de texturas dibujadas para que
   // cuente como "dibujado" en textureNeeds(); más viejo = fallback.
   const val DRAWN_TEX_MAX_AGE_MS = 2500L
-  // 7.82 C13: rescate UDP de 4 transferencias a la vez (eran 2).
-  const val UDP_TEXTURE_ACTIVE = 4
-  const val MESH_VISIBLE_WINDOW = 384
-  const val OBJECT_PUBLISH_BUDGET = 1800
+  // 7.84 A5/D2: rescate UDP (era 4; el default de GfxSettings es 6).
+  @Volatile var UDP_TEXTURE_ACTIVE = 6
+  @Volatile var MESH_VISIBLE_WINDOW = 384
+  @Volatile var OBJECT_PUBLISH_BUDGET = 1800
+
+  /** 7.84 D2: aplica los ajustes de GfxSettings a las constantes vivas. */
+  fun applyGfxSettings() {
+    try {
+      VISUAL_RADIUS_METERS = GfxSettings.drawDistanceM.toDouble()
+      TARGET_FAR_METERS = GfxSettings.drawDistanceM.toFloat()
+      UDP_TEXTURE_ACTIVE = GfxSettings.udpRescue
+      MESH_VISIBLE_WINDOW = GfxSettings.meshWindow
+      OBJECT_PUBLISH_BUDGET = GfxSettings.objectBudget
+    } catch (_: Throwable) {}
+  }
 
   @Volatile var serverFarMeters: Float = START_FAR_METERS
     private set

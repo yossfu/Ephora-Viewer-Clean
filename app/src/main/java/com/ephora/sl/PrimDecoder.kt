@@ -467,6 +467,10 @@ object PrimDecoder {
   @Volatile var lastEstadoMs = 0L
   @Volatile var pubLast = 0
   @Volatile var recsLast = 0
+  // 7.84: veces que un registro de avatar (tipo 47) intentó degradarse
+  // a -1 en put() (terse cuantizada por longitud de bloque) y se mantuvo
+  // en 47. Si el contador es 0, el flip nunca ocurrió en esta sesión.
+  @Volatile var tipoStickyN = 0L
   fun pubLine(): String {
     return "PUB pub=" + pubLast + " recs=" + recsLast
   }
@@ -488,6 +492,8 @@ object PrimDecoder {
     // 7.83: edad del último PRIMS-ESTADO (los latches solo se actualizan
     // cada 30 s; sin edad no se sabe si el dato es fresco o de hace horas).
     try { if (lastEstadoMs > 0L) out += " ageMs=" + (System.currentTimeMillis() - lastEstadoMs) } catch(_: Throwable) {}
+    // 7.84: avatar que intentó degradarse de 47 a -1 (terse por longitud).
+    try { if (tipoStickyN > 0L) out += " tipoSticky=" + tipoStickyN } catch(_: Throwable) {}
     return out.trim()
   }
   private fun stashSkA(muId: Long, muIlen: Int, muPc: Int, muIn: String, o: Int, size: Int, p: ByteArray) {
@@ -667,7 +673,14 @@ object PrimDecoder {
       val old=recs[id]
       val r=old?:Prim(id,tipo,x,y,z,normS(sx),normS(sy),normS(sz),if(yw.isFinite())yw else 0f,now)
       if(old==null)recs[id]=r
-      r.tipo=tipo;r.x=x;r.y=y;r.z=z
+      // 7.84: tipo PEGAJOSO para avatares. La terse cuantizada asigna
+      // tipo por longitud de bloque (qav=len==80||len==48) e ignora el
+      // flag de avatar; un registro de avatar (47) que caiga en un bloque
+      // corto se degradaba a -1 y el renderer lo dibujaba como prim
+      // (caja aplastada) en la posición del avatar: el "avatar doble".
+      // Un avatar nunca baja de 47 a -1; si el flip ocurre, se cuenta.
+      if (!(old != null && old.tipo == 47 && tipo == -1)) r.tipo = tipo else { try { tipoStickyN++ } catch(_: Throwable) {} }
+      r.x=x;r.y=y;r.z=z
       if(sx.isFinite())r.sx=normS(sx);if(sy.isFinite())r.sy=normS(sy);if(sz.isFinite())r.sz=normS(sz)
       if(yw.isFinite())r.yaw=yw
       if(rotX.isFinite()&&rotY.isFinite()&&rotZ.isFinite()&&rotW.isFinite()){

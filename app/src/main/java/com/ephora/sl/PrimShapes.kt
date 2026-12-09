@@ -33,11 +33,18 @@ object PrimShapes {
   @Volatile var nFailPath = 0L
   @Volatile var nFailRango = 0L
   @Volatile var nFailGeo = 0L
+  // 7.84 C1(b): caché NEGATIVA de parámetros que build() no pudo
+  // construir. Sin ella, cada prim de malla sin geometría reintentaba
+  // build() en cada frame (fRango 11k/frame en el reporte 7.83, una de
+  // las causas de fps=1). Solo se guarda el fallo de build(); el
+  // agotamiento de budget no se cachea (al subir el budget, debe reintentar).
+  private val failedKeys = HashSet<Key>()
+  fun failedKeyCount(): Int = try { synchronized(failedKeys) { failedKeys.size } } catch(_: Throwable) { 0 }
   fun faceRangeCount(k: Params): Int {
     return try { obtain(k)?.faceRanges?.size ?: 0 } catch (_: Throwable) { 0 }
   }
   fun status(): String {
-    return "SHAPES built=" + nBuilt + " try=" + nTry + " hits=" + nCacheHit + " cached=" + cache.size + " fPath=" + nFailPath + " fRango=" + nFailRango + " fGeo=" + nFailGeo
+    return "SHAPES built=" + nBuilt + " try=" + nTry + " hits=" + nCacheHit + " cached=" + cache.size + " fPath=" + nFailPath + " fRango=" + nFailRango + " fGeo=" + nFailGeo + " fNeg=" + failedKeyCount()
   }
   fun quantize(path: Int, profCurve: Int, pb: Float, pe: Float, psx: Float, psy: Float, shx: Float, shy: Float, tw: Float, twb: Float, ro: Float, tpx: Float, tpy: Float, rev: Float, sk: Float, qb: Float, qe: Float, qh: Float): Params {
     val prof = profCurve and 0x0F
@@ -49,19 +56,29 @@ object PrimShapes {
   }
   fun obtain(k: Params): Mesh? {
     try {
+      val key = Key(k)
       synchronized(cache) {
-        cache[Key(k)]?.let {
+        cache[key]?.let {
           nCacheHit++
           return it
         }
       }
+      // 7.84 C1(b): si build() ya falló con estos parámetros, no volver
+      // a intentarlo en cada frame (sin TTL: los parámetros no cambian).
+      synchronized(failedKeys) { if (failedKeys.contains(key)) return null }
       try { nTry++ } catch(_: Throwable) {}
       if (budget <= 0) return null
-      val built = build(k) ?: return null
+      val built = build(k) ?: run {
+        synchronized(failedKeys) {
+          if (failedKeys.size > 10000) failedKeys.clear()
+          failedKeys.add(key)
+        }
+        return null
+      }
       val m = toRendererSpace(built)
       budget--
       synchronized(cache) {
-        cache[Key(k)] = m
+        cache[key] = m
       }
       nBuilt++
       return m

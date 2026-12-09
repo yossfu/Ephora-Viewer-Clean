@@ -77,12 +77,27 @@ object AgentLoop {
       return "camReport-error"
     }
   }
-  // El avatar propio es el avatar (tipo 47) más cercano a la posición
-  // predicha (px/py/pz). Su parentId dice si está sentado: 0 = de pie (o
-  // volando), distinto de 0 = hijo de / sentado sobre ese objeto. Solo se
-  // acepta si está a menos de 10 m; si no hay ninguno cerca, es null.
+  // 7.84 B5: el avatar propio se busca PRIMERO por UUID (su local id está
+  // en PrimDecoder.uuidByLocal desde el primer ObjectUpdate completo);
+  // la cercanía <10 m solo queda como fallback. Antes, si la predicción
+  // estaba lejos (p. ej. al entrar, 128,128,25 vs servidor 181,168,1004),
+  // ownAvatar() devolvía null aunque el avatar propio estaba en escena.
+  // ownLocalId cachea el local id una vez resuelto por UUID.
+  private var ownLocalId = -1L
   fun ownAvatar(): PrimDecoder.Prim? {
     try {
+      if (ownLocalId >= 0L) {
+        for (o in objetos) if (o.id == ownLocalId && o.tipo == 47) return o
+        ownLocalId = -1L
+      }
+      val ownUuid = try { LoginManager.Session.agentId } catch(_: Throwable) { "" }
+      if (ownUuid.isNotBlank()) {
+        for (o in objetos) {
+          if (o.tipo != 47) continue
+          val uuid = try { PrimDecoder.uuidForLocal(o.id) } catch(_: Throwable) { "" }
+          if (uuid.isNotBlank() && uuid.equals(ownUuid, ignoreCase = true)) { ownLocalId = o.id; return o }
+        }
+      }
       var best: PrimDecoder.Prim? = null
       var bestD = Double.MAX_VALUE
       for (o in objetos) {
@@ -300,6 +315,11 @@ object AgentLoop {
   val imgDataOk = LinkedHashSet<String>()
   val imgSeen = LinkedHashSet<String>()
   val imgNoDb = LinkedHashSet<String>()
+  // 7.84 A5: texturas forbidden ya anunciadas por UDP (una línea por
+  // textura y sesión, para no inundar el reporte).
+  val imgForbLogged = LinkedHashSet<String>()
+  // 7.84 B3: el chequeo del bake (10 s tras arrancar) se hace una sola vez.
+  var bakeChecked = false
   fun imgLista(u: String): Boolean {
     // A reassembled J2C stream is not yet renderable. Only a decoded Bitmap
     // is a usable asset, so never stop retries merely because UDP assembly finished.
@@ -391,11 +411,22 @@ object AgentLoop {
         if (sent >= udpBudget - active) break
         try { java.util.UUID.fromString(u) } catch (_: Throwable) { continue }
         if (ImageAssets.has(u)) { imgNeedTime.remove(u); continue }
+        // 7.84 A6: el sim ya dijo que esta imagen no existe (Low 86): no
+        // gastar UDP ni HTTP en ella (TexFetch también la ignora).
+        if (TexFetch.isNotInDb(u)) continue
+        // 7.84 A5: una textura forbidden solo la puede rescatar el UDP
+        // (HTTP ya agotó sus reintentos): saltarse el gate HTTP-first y
+        // el de 10 s. El gate de 15 s y el tope de 10 intentos se mantienen.
+        val isForb = TexFetch.isForbidden(u)
+        if (isForb) {
+          val id8Forb = u.take(8)
+          if (imgForbLogged.add(id8Forb)) { try { onTick?.invoke("IMAGE-REQ-UDP-FORB id8=" + id8Forb) } catch(_: Throwable) {} }
+        }
         // HTTP-first: si HTTP ya la tiene en cola o en vuelo, no gastar UDP.
         // UDP solo como rescate cuando el asset lleva >10 s sin llegar por HTTP.
-        if (TexFetch.isQueuedOrInFlight(u)) continue
+        if (!isForb && TexFetch.isQueuedOrInFlight(u)) continue
         val firstNeed = imgNeedTime.getOrPut(u) { now }
-        if (now - firstNeed < 10_000L) continue
+        if (!isForb && now - firstNeed < 10_000L) continue
 
         val last = imgReqTime[u] ?: 0L
         val known = imgReqSent.contains(u)
@@ -877,7 +908,7 @@ object AgentLoop {
               val line = UdpCircuit.parseImage(imgMid, d.payload)
               if (line != null) {
                 try { if (line.startsWith("IMAGE-DATA") && !line.contains("no-en-db")) imgSeen.add(line.substringAfter("id=").take(8).lowercase()) } catch(_: Throwable) {}
-                try { if (line.contains("no-en-db")) imgNoDb.add(line.substringAfter("id=").take(8).lowercase()) } catch(_: Throwable) {}
+                try { if (line.contains("no-en-db")) { val id8NoDb = line.substringAfter("id=").take(8).lowercase(); imgNoDb.add(id8NoDb); try { TexFetch.markNotInDb(id8NoDb) } catch(_: Throwable) {} } } catch(_: Throwable) {}
                 try { if (line.startsWith("IMAGE-DATA") && line.contains("completo=si")) imgDataOk.add(line.substringAfter("id=").take(8).lowercase()) } catch(_: Throwable) {}
                 try { onTick?.invoke(line) } catch(_: Throwable) {}
               }
@@ -949,6 +980,9 @@ object AgentLoop {
     try { imgDataOk.clear() } catch(_: Throwable) {}
     try { imgSeen.clear() } catch(_: Throwable) {}
     try { imgNoDb.clear() } catch(_: Throwable) {}
+    try { imgForbLogged.clear() } catch(_: Throwable) {}
+    try { bakeChecked = false } catch(_: Throwable) {}
+    try { ownLocalId = -1L } catch(_: Throwable) {}
     try { imgHexDone.clear() } catch(_: Throwable) {}
     try { destLine = "IMAGE-DEST pendiente" } catch(_: Throwable) {}
     try { regionHandle = -1L } catch(_: Throwable) {}
@@ -970,6 +1004,18 @@ object AgentLoop {
       try { avatarYaw = cameraYaw } catch(_: Throwable) {}
       try { nudgePending = false } catch(_: Throwable) {}
       try { seatedCached = false; lastSeatedCheckMs = 0L } catch(_: Throwable) {}
+    } catch(_: Throwable) {}
+    // 7.84: si el AMC llegó durante el handshake (drain), inicializar la
+    // predicción con su posición real y el handle (antes arrancaba en el
+    // default 128,128,25 con handle=? y la cámara saltaba al entrar).
+    try {
+      if (UdpCircuit.amcSeenMs > 0L && UdpCircuit.amcPosX.isFinite() && UdpCircuit.amcPosY.isFinite() && UdpCircuit.amcPosZ.isFinite()) {
+        px = UdpCircuit.amcPosX; py = UdpCircuit.amcPosY; pz = UdpCircuit.amcPosZ
+        serverPx = px; serverPy = py; serverPz = pz
+        serverPositionValid = true
+        if (UdpCircuit.amcHandle != -1L) regionHandle = UdpCircuit.amcHandle
+        try { onTick?.invoke("AMC-INICIAL pos=" + "%.1f,%.1f,%.1f".format(px, py, pz) + " handle=" + (if (regionHandle >= 0L) "0x" + regionHandle.toString(16).uppercase() else "?")) } catch(_: Throwable) {}
+      }
     } catch(_: Throwable) {}
     try { PrimDecoder.onTexLine = { tl -> try { onTick?.invoke(tl) } catch(_: Throwable) {} } } catch(_: Throwable) {}
     job = scope.launch(Dispatchers.IO) {
@@ -1060,7 +1106,7 @@ object AgentLoop {
             // paquete (offset 110-113 de 115 B), así que nunca se ven ahí.
             // Esta línea confirma la longitud real y los flags enviados.
             // 7.81 C4: camYaw en grados, para leer el test del yaw sin cuentas.
-            if (fSend != 0 && !movOn) { try { onTick?.invoke("AU-ENVIA len=" + UdpCircuit.lastAuPayloadLen + " flags=" + fSend + " camYaw=" + "%.0f".format(Math.toDegrees(cameraYaw.toDouble()))) } catch(_: Throwable) {} }
+            if (fSend != 0 && !movOn) { try { onTick?.invoke("AU-ENVIA len=" + UdpCircuit.lastAuPayloadLen + " flags=" + fSend + " camYaw=" + "%.0f".format(Math.toDegrees(wrapPi(cameraYaw.toDouble())))) } catch(_: Throwable) {} }
             if (fSend != 0 || now - t0 >= 10000) lastAuHex = hx
           } catch(_: Throwable) {}
           }
@@ -1194,7 +1240,7 @@ object AgentLoop {
               }
             } catch(_: Throwable) {}
             try { if (now - throttleLastMs > 90000L) sendThrottle("refresco") } catch(_: Throwable) {}
-            try { if (imgRxCount > 0 || rxDescartados > 0) onTick?.invoke("IMAGE-RX-N n=" + imgRxCount + " RX-DESCARTADOS n=" + rxDescartados) } catch(_: Throwable) {}
+            try { if (imgRxCount > 0 || rxDescartados > 0) onTick?.invoke("IMAGE-RX-N n=" + imgRxCount + " RX-DESCARTADOS n=" + rxDescartados + " ok=" + imgDataOk.size + " nodb=" + imgNoDb.size) } catch(_: Throwable) {}
             try {
               if (loopSock != null && loopAddr != null) {
                 // 7.83 C16: misma necesidad unificada que el kick de 1 s.
@@ -1203,6 +1249,37 @@ object AgentLoop {
                 try { TexFetch.requestVisible(textureIds, 24) } catch(_: Throwable) {}
                 try { sendImageReqBody("tick") } catch(_: Throwable) {}
                 try { onTick?.invoke(TexFetch.status()) } catch(_: Throwable) {}
+              }
+            } catch(_: Throwable) {}
+            // 7.84 B3: pedir el bake UNA vez por sesión si a los 10 s del
+            // arranque no llegó la appearance propia. Si ya llegó, nada.
+            // La versión del COF viene del login; solo si falta se pide
+            // por FetchInventoryDescendents2. Nunca se inventa una versión.
+            try {
+              if (!bakeChecked) {
+                bakeChecked = true
+                if (AvatarAppearanceState.lastRxMs != 0L) {
+                  try { onTick?.invoke("BAKE-NO-NECESARIO appearance-propia-recibida") } catch(_: Throwable) {}
+                } else if ((try { CapsManager.caps["UpdateAvatarAppearance"] } catch(_: Throwable) { null }).isNullOrBlank()) {
+                  try { onTick?.invoke("BAKE-SIN-CAP UpdateAvatarAppearance") } catch(_: Throwable) {}
+                } else {
+                  launch(Dispatchers.IO) {
+                    try {
+                      var cof = try { LoginManager.Session.cofVersion } catch(_: Throwable) { 0 }
+                      var src = try { LoginManager.Session.cofVersionSrc } catch(_: Throwable) { "" }
+                      if (cof <= 0) {
+                        cof = try { CapsManager.fetchCofVersionFromInventory() } catch(_: Throwable) { 0 }
+                        src = "descendents2"
+                      }
+                      if (cof <= 0) {
+                        try { onTick?.invoke("BAKE-SIN-COF cof-desconocido") } catch(_: Throwable) {}
+                      } else {
+                        try { onTick?.invoke("BAKE-INTENTO cof=" + cof + " src=" + src) } catch(_: Throwable) {}
+                        try { CapsManager.requestServerBake(cof) } catch(_: Throwable) {}
+                      }
+                    } catch(_: Throwable) {}
+                  }
+                }
               }
             } catch(_: Throwable) {}
             try { if (lastAuHex.isNotBlank()) onTick?.invoke(lastAuHex) } catch(_: Throwable) {}

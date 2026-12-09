@@ -13,7 +13,10 @@ object CapsManager {
   var lastEqUrl = ""
   var rawHasEQ = false
   var lastKeys: List<String> = emptyList()
-  val WANT = listOf("EventQueueGet","FetchInventory2","FetchLib2","FetchInventoryDescendents2","GetTexture","ViewerAsset","GetMesh","GetMesh2","ViewerStats","AgentState","UpdateAgentInformation","ChatSessionRequest","EnvironmentSettings","SimulatorFeatures")
+  // 7.84 B1: UpdateAvatarAppearance (pedir el bake del servidor) e
+  // IncrementCOFVersion (SOLO se pide el nombre en la seed, sin usarlo:
+  // su cuerpo exacto no está verificado en ninguna fuente).
+  val WANT = listOf("EventQueueGet","FetchInventory2","FetchLib2","FetchInventoryDescendents2","GetTexture","ViewerAsset","GetMesh","GetMesh2","ViewerStats","AgentState","UpdateAgentInformation","ChatSessionRequest","EnvironmentSettings","SimulatorFeatures","UpdateAvatarAppearance","IncrementCOFVersion")
   @Volatile private var lastTextureCapsRefreshMs = 0L
   @Volatile private var textureCapsRefreshCount = 0L
   // Resultado del último POST a la seed: 200 = seed válida, 404 = seed muerta
@@ -33,6 +36,11 @@ object CapsManager {
       val seed = LoginManager.Session.seedCap
       if (seed.isBlank()) return@withContext false
       lastTextureCapsRefreshMs = now
+      // 7.84 A3: guardar las caps de textura ANTES del refresco; solo si
+      // alguna cambió se limpian las forbidden (si son las mismas, el 403
+      // no era por caps viejas y limpiar solo re-encola texturas condenadas).
+      val oldViewerAsset = caps["ViewerAsset"]
+      val oldGetTexture = caps["GetTexture"]
       val line = fetchSeed(seed)
       textureCapsRefreshCount++
       try {
@@ -52,7 +60,14 @@ object CapsManager {
       }
       // 7.82 C14: con caps nuevas, las texturas que dieron 403 con las
       // viejas vuelven a intentarse por HTTP (no quedan condenadas).
-      if (ok) { try { TexFetch.clearForbidden() } catch(_: Throwable) {} }
+      // 7.84 A3: solo si las URLs CAMBIARON; con las mismas caps, el 403
+      // no era por caps viejas y limpiar forbidden solo re-encola las
+      // mismas 403 en ciclo.
+      if (ok) {
+        val changed = caps["ViewerAsset"] != oldViewerAsset || caps["GetTexture"] != oldGetTexture
+        if (changed) { try { TexFetch.clearForbidden() } catch(_: Throwable) {} }
+        else { try { AgentLoop.onTick?.invoke("CAPS-TEX-SIN-CAMBIO forb-conservado n=" + textureCapsRefreshCount) } catch(_: Throwable) {} }
+      }
       ok
     } catch(_: Throwable) { false }
   }
@@ -60,6 +75,143 @@ object CapsManager {
   fun textureCapsStatus(): String =
     "CAPS-TEX refreshed=" + textureCapsRefreshCount + " ageMs=" +
       if (lastTextureCapsRefreshMs == 0L) "-" else (System.currentTimeMillis() - lastTextureCapsRefreshMs)
+
+  // 7.84 B2: pedir el bake del servidor (UpdateAvatarAppearance).
+  // Cuerpo VERIFICADO (visor oficial llappearancemgr.cpp ~3953, libomv
+  // AppearanceManager.cs, SilverSim): solo {cof_version}. La respuesta es
+  // {success, error?, expected?}; las baked NO vuelven en la respuesta
+  // HTTP, llegan por UDP en AvatarAppearance (Low 158). Reglas del visor
+  // oficial: no pedir sin versión conocida, no repetir una versión ya
+  // recibida ni con una petición en vuelo; si la respuesta trae
+  // "expected", reintentar UNA vez con esa versión.
+  @Volatile var lastBakeRequestedCof = -1
+    private set
+  @Volatile var lastBakeResult = "sin-pedir"
+    private set
+  @Volatile var bakeInFlight = false
+    private set
+
+  private fun parseLlsdMap(txt: String): Map<*, *>? {
+    return try {
+      val parser = android.util.Xml.newPullParser()
+      parser.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+      parser.setInput(java.io.StringReader(txt))
+      var event = parser.eventType
+      while (event != org.xmlpull.v1.XmlPullParser.START_TAG && event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) event = parser.next()
+      if (event != org.xmlpull.v1.XmlPullParser.START_TAG || parser.name != "llsd") return null
+      if (parser.nextTag() != org.xmlpull.v1.XmlPullParser.START_TAG) return null
+      readLlsdValue(parser, 0, intArrayOf(0)) as? Map<*, *>
+    } catch (_: Throwable) { null }
+  }
+
+  private fun postLlsdRaw(url: String, bodyXml: String): Pair<Int, String> {
+    return try {
+      val client = okhttp3.OkHttpClient.Builder().connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS).readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).writeTimeout(15, java.util.concurrent.TimeUnit.SECONDS).followRedirects(false).build()
+      val mt = "application/llsd+xml".toMediaType()
+      val reqBody = bodyXml.toByteArray(Charsets.UTF_8).toRequestBody(mt)
+      val req = okhttp3.Request.Builder().url(url).post(reqBody).header("Content-Type", "application/llsd+xml").header("Accept", "application/llsd+xml").header("Accept-Encoding", "identity").header("User-Agent", "EPHORASL/" + BuildConfig.VERSION_NAME).header("Connection", "close").build()
+      client.newCall(req).execute().use { resp ->
+        val txt = try { resp.body?.string() ?: "" } catch (_: Throwable) { "" }
+        resp.code to txt
+      }
+    } catch (_: Throwable) { -1 to "" }
+  }
+
+  suspend fun requestServerBake(cofVersion: Int): String = withContext(Dispatchers.IO) {
+    if (cofVersion <= 0) return@withContext "BAKE-SIN-COF cof-desconocido"
+    val url = caps["UpdateAvatarAppearance"] ?: ""
+    if (url.isBlank()) return@withContext "BAKE-SIN-CAP"
+    if (bakeInFlight) return@withContext "BAKE-EN-VUELO cof=" + cofVersion
+    if (cofVersion == lastBakeRequestedCof) return@withContext "BAKE-YA-PEDIDO cof=" + cofVersion
+    try {
+      val received = AvatarAppearanceState.cofVersion
+      if (received > 0 && cofVersion <= received) return@withContext "BAKE-YA-RECIBIDO cof=" + cofVersion + " recibido=" + received
+    } catch (_: Throwable) {}
+    bakeInFlight = true
+    try {
+      var cof = cofVersion
+      var attempt = 0
+      var result = "BAKE-ERROR cof=" + cofVersion
+      while (attempt < 2) {
+        attempt++
+        val body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><llsd><map><key>cof_version</key><integer>" + cof + "</integer></map></llsd>"
+        val (code, txt) = postLlsdRaw(url, body)
+        if (code !in 200..299) {
+          result = "BAKE-HTTP cof=" + cof + " code=" + code
+          break
+        }
+        val map = parseLlsdMap(txt)
+        if (map == null) {
+          result = "BAKE-RESP-ILEGIBLE cof=" + cof + " len=" + txt.length
+          break
+        }
+        val success = map["success"] as? Boolean ?: false
+        if (success) {
+          lastBakeRequestedCof = cof
+          result = "BAKE-REQ cof=" + cof + " success=si"
+          break
+        }
+        val expected = (map["expected"] as? Number)?.toInt() ?: 0
+        val err = (map["error"] as? String) ?: ""
+        if (expected > 0 && attempt == 1) {
+          try { AgentLoop.onTick?.invoke("BAKE-REQ cof=" + cof + " success=no expected=" + expected + " reintento") } catch (_: Throwable) {}
+          cof = expected
+          continue
+        }
+        result = "BAKE-REQ cof=" + cof + " success=no err=" + err.take(120)
+        break
+      }
+      lastBakeResult = result
+      try { AgentLoop.onTick?.invoke(result) } catch (_: Throwable) {}
+      result
+    } finally {
+      bakeInFlight = false
+    }
+  }
+
+  // 7.84 B2 (fallback): versión del COF vía FetchInventoryDescendents2 a
+  // la raíz del inventario. Cuerpo LLSD (libomv InventoryManager):
+  // agent_id, folder_id (raíz), sort_order 0, fetch_folders true,
+  // fetch_items false. La carpeta COF es la de tipo 46
+  // (FolderType.CurrentOutfit) o nombre "Current Outfit"; su "version"
+  // es la versión del COF. Solo se usa si el login no dio la versión
+  // (inventory-skeleton); si tampoco llega, no se inventa ninguna.
+  suspend fun fetchCofVersionFromInventory(): Int = withContext(Dispatchers.IO) {
+    try {
+      val url = caps["FetchInventoryDescendents2"] ?: ""
+      if (url.isBlank()) return@withContext 0
+      val root = try { LoginManager.Session.inventoryRoot } catch (_: Throwable) { "" }
+      if (root.isBlank()) return@withContext 0
+      val agent = try { LoginManager.Session.agentId } catch (_: Throwable) { "" }
+      if (agent.isBlank()) return@withContext 0
+      val body = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><llsd><map>" +
+        "<key>agent_id</key><uuid>" + agent + "</uuid>" +
+        "<key>folder_id</key><uuid>" + root + "</uuid>" +
+        "<key>sort_order</key><integer>0</integer>" +
+        "<key>fetch_folders</key><boolean>1</boolean>" +
+        "<key>fetch_items</key><boolean>0</boolean></map></llsd>"
+      val (code, txt) = postLlsdRaw(url, body)
+      if (code !in 200..299) {
+        try { AgentLoop.onTick?.invoke("BAKE-COF-DESC-HTTP code=" + code) } catch (_: Throwable) {}
+        return@withContext 0
+      }
+      val map = parseLlsdMap(txt) ?: return@withContext 0
+      val folders = map["folders"] as? List<*> ?: return@withContext 0
+      for (f in folders) {
+        val fm = f as? Map<*, *> ?: continue
+        val type = (fm["type"] as? Number)?.toInt() ?: -1
+        val name = (fm["name"] as? String) ?: ""
+        if (type == 46 || name.equals("Current Outfit", ignoreCase = true)) {
+          val v = (fm["version"] as? Number)?.toInt() ?: 0
+          if (v > 0) {
+            try { AgentLoop.onTick?.invoke("BAKE-COF-DESC cof=" + v + " tipo=" + type) } catch (_: Throwable) {}
+            return@withContext v
+          }
+        }
+      }
+      0
+    } catch (_: Throwable) { 0 }
+  }
 
   fun seedHostOf(url: String): String {
     return try { java.net.URL(url).host } catch(_: Throwable) { "?" }

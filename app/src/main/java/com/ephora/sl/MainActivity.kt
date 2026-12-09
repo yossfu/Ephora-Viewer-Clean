@@ -86,6 +86,10 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(s: Bundle?) {
     super.onCreate(s)
     setContentView(R.layout.activity_main)
+    // 7.84 D2: cargar los ajustes gráficos guardados y aplicarlos a las
+    // constantes ANTES de que el mundo arranque (los workers de texturas
+    // y la caché se crean con estos valores).
+    try { GfxSettings.load(this); WorldRenderConfig.applyGfxSettings() } catch(_: Throwable) {}
     try {
       val cf = java.io.File(filesDir, "crash-prev.txt")
       if (cf.exists()) {
@@ -267,6 +271,15 @@ class MainActivity : ComponentActivity() {
       btnRun.isSelected = on
       try { btnRun.setTextColor(if (on) 0xFF0B1020.toInt() else 0xFF22D3EE.toInt()) } catch(_: Throwable) {}
     }
+    // 7.84: zoom explícito en pantalla (botones +/−): el pinch no le
+    // funciona a Rerir. renderer3d es un `var` local de onCreate que las
+    // lambdas pueden capturar (se asigna en open3d()).
+    try {
+      findViewById<Button>(R.id.btnZoomIn)?.setOnClickListener { try { renderer3d?.zoomBy(0.8f) } catch(_: Throwable) {} }
+    } catch(_: Throwable) {}
+    try {
+      findViewById<Button>(R.id.btnZoomOut)?.setOnClickListener { try { renderer3d?.zoomBy(1.25f) } catch(_: Throwable) {} }
+    } catch(_: Throwable) {}
     val chatRing = mutableListOf<String>()
     // Anillo propio de 20 líneas de movimiento: el flood de texturas
     // expulsaba AU-ENVIA/MOV/POS-RECON del anillo general (12k chars).
