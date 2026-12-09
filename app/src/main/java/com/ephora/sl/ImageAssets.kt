@@ -31,6 +31,51 @@ object ImageAssets {
   private const val UDP_STALL_MS = 12_000L
   private const val UDP_RETRY_MS = 8_000L
 
+  // 7.83 C17: clasificación del alfa REAL de cada textura, medida al
+  // decodificar. Bitmap.hasAlpha() NO basta: los J2C se crean ARGB_8888 y
+  // siempre reportan hasAlpha()=true aunque todos los píxeles sean opacos.
+  // OPAQUE = todo alfa >= 248; CUTOUT = alfa 0 + alfa >= 248 (sin
+  // semitransparencia: vale alpha-test); BLENDED = hay alfa intermedio
+  // (o todo transparente); UNKNOWN = bitmap presente sin metadato fiable.
+  enum class AlphaKind { OPAQUE, CUTOUT, BLENDED, UNKNOWN }
+
+  data class CachedBitmap(val bitmap: Bitmap, val alphaKind: AlphaKind)
+
+  private fun classifyAlpha(argb: IntArray, width: Int, height: Int): AlphaKind {
+    var hasZero = false
+    var hasMid = false
+    var hasOpaque = false
+    val total = argb.size
+    // Muestreo: escanear todos los píxeles hasta 262144; por encima, paso 2.
+    val step = if (total > 262144) 2 else 1
+    var i = 0
+    while (i < total) {
+      val a = (argb[i] ushr 24) and 0xff
+      if (a < 8) hasZero = true else if (a < 248) hasMid = true else hasOpaque = true
+      if (hasMid) break // BLENDED ya decidido, no hace falta seguir
+      i += step
+    }
+    return when {
+      hasMid -> AlphaKind.BLENDED
+      hasZero && hasOpaque -> AlphaKind.CUTOUT
+      hasZero -> AlphaKind.BLENDED // todo transparente: se trata como alfa
+      else -> AlphaKind.OPAQUE
+    }
+  }
+
+  private fun classifyBitmap(bm: Bitmap): AlphaKind {
+    return try {
+      val w = bm.width
+      val h = bm.height
+      if (w < 1 || h < 1) return AlphaKind.UNKNOWN
+      val px = IntArray(w * h)
+      bm.getPixels(px, 0, w, 0, 0, w, h)
+      classifyAlpha(px, w, h)
+    } catch (_: Throwable) {
+      AlphaKind.UNKNOWN
+    }
+  }
+
   private data class Pending(
     var expected: Int = 0,
     var codec: Int = 0,
@@ -50,10 +95,13 @@ object ImageAssets {
   }
 
   private val pending = LinkedHashMap<String, Pending>()
-  private val bitmaps = object : LinkedHashMap<String, Bitmap>(128, 0.75f, true) {
-    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>): Boolean {
+  // 7.83 C17: el bitmap va junto a su AlphaKind, para que el renderer
+  // pueda decidir la pasada (opaca/alfa) sin re-escanear. La evicción
+  // LRU recicla el bitmap como antes.
+  private val bitmaps = object : LinkedHashMap<String, CachedBitmap>(128, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedBitmap>): Boolean {
       if (size > MAX_BITMAPS) {
-        try { eldest.value.recycle() } catch (_: Throwable) {}
+        try { eldest.value.bitmap.recycle() } catch (_: Throwable) {}
         return true
       }
       return false
@@ -82,8 +130,8 @@ object ImageAssets {
     raw.clear()
     rawBytes = 0L
     decoding.clear()
-    for (bitmap in bitmaps.values) {
-      try { bitmap.recycle() } catch (_: Throwable) {}
+    for (entry in bitmaps.values) {
+      try { entry.bitmap.recycle() } catch (_: Throwable) {}
     }
     bitmaps.clear()
     packetCount = 0L
@@ -199,35 +247,42 @@ object ImageAssets {
     val bitmap = if (looksJ2k) {
       decodeToBitmapSync(key, data)
     } else {
-      try { BitmapFactory.decodeByteArray(data, 0, data.size) } catch (_: Throwable) { null }
+      try {
+        val bm = BitmapFactory.decodeByteArray(data, 0, data.size)
+        // 7.83 C17: alfa real medido sobre el bitmap decodificado.
+        if (bm != null) CachedBitmap(bm, classifyBitmap(bm)) else null
+      } catch (_: Throwable) { null }
     }
 
-    if (bitmap == null) {
-      // Last chance for capability implementations that omit/mislabel Content-Type.
-      return if (!looksJ2k) (decodeToBitmapSync(key, data) != null) else false
-    }
+    // Última oportunidad para capability implementations que omiten o
+    // etiquetan mal el Content-Type. 7.83: el bitmap decodificado aquí
+    // SÍ se inserta en la caché (antes se descartaba y la textura
+    // quedaba como "no descargada" para siempre).
+    val entry = bitmap ?: if (!looksJ2k) decodeToBitmapSync(key, data) else null
+    if (entry == null) return false
+    val decoded = entry.bitmap
 
     synchronized(this) {
       if (bitmaps.containsKey(key)) {
-        try { bitmap.recycle() } catch (_: Throwable) {}
+        try { decoded.recycle() } catch (_: Throwable) {}
         return true
       }
-      bitmaps[key] = bitmap
+      bitmaps[key] = entry
       httpCompleteCount++
       decodedCount++
-      lastResult = "ok:" + key + ":" + bitmap.width + "x" + bitmap.height + ":http"
+      lastResult = "ok:" + key + ":" + decoded.width + "x" + decoded.height + ":http"
     }
     try {
       AgentLoop.onTick?.invoke(
         "TEX-HTTP-DECODE-OK id8=" + key.take(8) +
-          " size=" + bitmap.width + "x" + bitmap.height +
+          " size=" + decoded.width + "x" + decoded.height +
           " ct=" + contentType
       )
     } catch (_: Throwable) {}
     return true
   }
 
-  private fun decodeToBitmapSync(uuid: String, compressed: ByteArray): Bitmap? {
+  private fun decodeToBitmapSync(uuid: String, compressed: ByteArray): CachedBitmap? {
     return try {
       val pixels = J2kDecoder.decodeNative(compressed) ?: return null
       if (pixels.size < 8) return null
@@ -246,7 +301,9 @@ object ImageAssets {
         val a = pixels[o++].toInt() and 255
         argb[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
       }
-      Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
+      val bitmap = Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
+      // 7.83 C17: alfa real medido sobre los píxeles decodificados.
+      CachedBitmap(bitmap, classifyAlpha(argb, width, height))
     } catch (_: Throwable) {
       null
     }
@@ -281,7 +338,8 @@ object ImageAssets {
         }
         val bitmap = Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
         synchronized(this@ImageAssets) {
-          bitmaps[uuid] = bitmap
+          // 7.83 C17: alfa real medido sobre los píxeles decodificados.
+          bitmaps[uuid] = CachedBitmap(bitmap, classifyAlpha(argb, width, height))
           decodedCount++
           decoding.remove(uuid)
           lastResult = "ok:" + uuid + ":" + width + "x" + height
@@ -310,12 +368,25 @@ object ImageAssets {
     }
   }
 
-  @Synchronized fun bitmap(uuid: String): Bitmap? = bitmaps[uuid.lowercase()]
+  @Synchronized fun bitmap(uuid: String): Bitmap? = bitmaps[uuid.lowercase()]?.bitmap
   /** Return a stable upload snapshot so the LRU can recycle its cached bitmap safely. */
   @Synchronized fun bitmapCopy(uuid: String): Bitmap? {
-    val src = bitmaps[uuid.lowercase()] ?: return null
+    val src = bitmaps[uuid.lowercase()]?.bitmap ?: return null
     return try { src.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
   }
+  // 7.83 C17: copia estable + su AlphaKind en la misma lectura
+  // sincronizada, para que textureFor guarde el metadato junto a la
+  // textura GL sin carrera con la evicción LRU.
+  @Synchronized fun bitmapCopyWithKind(uuid: String): Pair<Bitmap, AlphaKind>? {
+    val entry = bitmaps[uuid.lowercase()] ?: return null
+    val copy = try { entry.bitmap.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null } ?: return null
+    return copy to entry.alphaKind
+  }
+  // 7.83 C17: alfa real de una textura en caché; UNKNOWN si aún no hay
+  // bitmap (no confundir con "transparente": sin bitmap es MISSING en
+  // el renderer, no UNKNOWN).
+  @Synchronized fun alphaKind(uuid: String): AlphaKind =
+    bitmaps[uuid.lowercase()]?.alphaKind ?: AlphaKind.UNKNOWN
   @Synchronized fun has(uuid: String): Boolean = bitmaps.containsKey(uuid.lowercase())
   @Synchronized fun bitmapCount(): Int = bitmaps.size
   @Synchronized fun rawCount(): Int = raw.size
@@ -360,12 +431,26 @@ object ImageAssets {
   @Synchronized fun touchIds(ids: List<String>) {}
 
   @Synchronized fun status(): String {
+    // 7.83 C17: conteo de texturas en caché por alfa real.
+    var aOpaque = 0
+    var aCutout = 0
+    var aBlended = 0
+    var aUnknown = 0
+    for (entry in bitmaps.values) {
+      when (entry.alphaKind) {
+        AlphaKind.OPAQUE -> aOpaque++
+        AlphaKind.CUTOUT -> aCutout++
+        AlphaKind.BLENDED -> aBlended++
+        AlphaKind.UNKNOWN -> aUnknown++
+      }
+    }
     return "TEX-ASSETS packets=" + packetCount +
       " complete=" + completeCount +
       " decoded=" + decodedCount +
       " failed=" + failedCount +
       " httpComplete=" + httpCompleteCount +
       " cache=" + bitmaps.size +
+      " alpha=opaque:" + aOpaque + ",cutout:" + aCutout + ",blended:" + aBlended + ",unknown:" + aUnknown +
       " raw=" + raw.size +
       " rawMB=" + "%.1f".format(rawBytes.toDouble() / 1048576.0) +
       " pending=" + pending.size +

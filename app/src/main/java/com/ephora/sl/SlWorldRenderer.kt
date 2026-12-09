@@ -98,7 +98,22 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   private var sceneObjects = 0
   private var meshReferences = 0
   private var meshObjects = 0
-  private val glTextures = LinkedHashMap<String, Int>()
+  // 7.83 C17: la textura GL guarda su AlphaKind junto al id, para que la
+  // clasificación de pasadas no tenga que re-escanear el bitmap.
+  private data class GlTexture(val id: Int, val alphaKind: ImageAssets.AlphaKind)
+  private val glTextures = LinkedHashMap<String, GlTexture>()
+  // 7.83 C17/C16: contadores del último frame y de subidas GL fallidas.
+  @Volatile private var lastPassOpaque = 0
+  @Volatile private var lastPassAlpha = 0
+  @Volatile private var lastAlphaTint = 0
+  @Volatile private var lastAlphaTex = 0
+  @Volatile private var lastAlphaUnknown = 0
+  @Volatile private var lastDrawnTexCount = 0
+  @Volatile private var glUploadFail = 0
+  @Volatile private var lastGlErr = "-"
+  @Volatile private var npotCount = 0
+  // 7.83: estado del avatar propio en el último frame.
+  @Volatile private var ownAvatarFrameState = "sin-3d"
   private var texturedObjects = 0
   @Volatile private var frPub = 0
   @Volatile private var frCull = 0
@@ -115,6 +130,31 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   @Volatile private var frDiffLatch = "sin-frame-aun"
   private var frPrev = LinkedHashSet<Long>()
   private var lastFrDiff = 0L
+  // 7.83 C17: una cara lista para dibujar en una de las dos pasadas.
+  private enum class AlphaReason { NONE, TINT, TEXTURE, UNKNOWN }
+  private data class DrawItem(
+    val buffer: FloatBuffer, val vertexCount: Int,
+    val x: Double, val y: Double, val z: Double,
+    val sx: Float, val sy: Float, val sz: Float,
+    val yaw: Float, val color: FloatArray,
+    val textureUuid: String,
+    val scaleS: Float, val scaleT: Float, val offsetS: Float, val offsetT: Float,
+    val rotation: Float, val texGen: Int, val firstVertex: Int,
+    val qx: Float, val qy: Float, val qz: Float, val qw: Float,
+    val transparent: Boolean, val dist2: Double, val seq: Int
+  )
+  // 7.83 C16/C17: estado por frame de las dos pasadas y del snapshot.
+  private class FramePass {
+    val opaque = ArrayList<DrawItem>()
+    val alpha = ArrayList<DrawItem>()
+    val drawnTex = LinkedHashSet<String>()
+    var seq = 0
+    var alphaTint = 0
+    var alphaTex = 0
+    var alphaUnknown = 0
+    var ownSeen = false
+    var ownDrawn = false
+  }
   private fun probeTex(o: PrimDecoder.Prim): String {
     try {
       for (tf in o.texFaces) {
@@ -134,6 +174,69 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     val u = try { o.tex } catch(_: Throwable) { "" }
     return u.isNotEmpty() && u != NULL_TEXTURE_UUID && glTextures.containsKey(u.lowercase())
   }
+  // 7.83 C17: alfa real de una textura para la clasificación de pasadas.
+  // null = MISSING (UUID válido pero sin bitmap en caché ni textura GL:
+  // aún no descargada; no confundir con UNKNOWN).
+  private fun textureAlphaKindOrNull(uuid: String): ImageAssets.AlphaKind? {
+    val key = uuid.lowercase()
+    glTextures[key]?.let { return it.alphaKind }
+    if (!ImageAssets.has(key)) return null
+    return ImageAssets.alphaKind(key)
+  }
+  // 7.83 C17: clasificar una cara y encolarla en la pasada opaca o en la
+  // pasada alfa. La decisión se toma aquí, con el alfa REAL de la textura
+  // y el alfa del tinte; drawMesh ya no decide por tinte. kind AVATAR:
+  // base forzada opaca (la ropa/transparencia del avatar es H2).
+  private fun enqueueItem(pass: FramePass, eyeX: Double, eyeY: Double, eyeZ: Double,
+                          buffer: FloatBuffer?, vertexCount: Int, x: Double, y: Double, z: Double,
+                          sx: Float, sy: Float, sz: Float, yaw: Float, tint: FloatArray, tex: String,
+                          scaleS: Float, scaleT: Float, offsetS: Float, offsetT: Float, rotation: Float,
+                          texGen: Int, firstVertex: Int, qx: Float, qy: Float, qz: Float, qw: Float,
+                          kind: Int) {
+    val b = buffer ?: return
+    val tintAlpha = if (tint.size >= 4) tint[3] else 1f
+    val texKind: ImageAssets.AlphaKind? = if (kind == KIND_AVATAR) ImageAssets.AlphaKind.OPAQUE
+      else if (tex.isEmpty() || tex == NULL_TEXTURE_UUID) null
+      else textureAlphaKindOrNull(tex)
+    val reason = when {
+      tintAlpha < 0.999f -> AlphaReason.TINT
+      texKind == ImageAssets.AlphaKind.BLENDED || texKind == ImageAssets.AlphaKind.CUTOUT -> AlphaReason.TEXTURE
+      texKind == ImageAssets.AlphaKind.UNKNOWN -> AlphaReason.UNKNOWN
+      else -> AlphaReason.NONE
+    }
+    val transparent = reason != AlphaReason.NONE
+    when (reason) {
+      AlphaReason.TINT -> pass.alphaTint++
+      AlphaReason.TEXTURE -> pass.alphaTex++
+      AlphaReason.UNKNOWN -> pass.alphaUnknown++
+      AlphaReason.NONE -> {}
+    }
+    if (tex.isNotEmpty() && tex != NULL_TEXTURE_UUID) {
+      try { pass.drawnTex.add(tex.lowercase()) } catch(_: Throwable) {}
+    }
+    val dx = x - eyeX
+    val dy = y - eyeY
+    val dz = z - eyeZ
+    val item = DrawItem(b, vertexCount, x, y, z, sx, sy, sz, yaw, tint, tex,
+      scaleS, scaleT, offsetS, offsetT, rotation, texGen, firstVertex,
+      qx, qy, qz, qw, transparent, dx * dx + dy * dy + dz * dz, pass.seq++)
+    if (transparent) pass.alpha.add(item) else pass.opaque.add(item)
+  }
+  // 7.83 C16: cuántas texturas del snapshot aún no tienen bitmap ni GL.
+  private fun drawnMissCount(): Int {
+    return try {
+      val ids = lastDrawnTexIds
+      var miss = 0
+      for (id in ids) {
+        val key = id.lowercase()
+        if (!ImageAssets.has(key) && !glTextures.containsKey(key)) miss++
+      }
+      miss
+    } catch (_: Throwable) { -1 }
+  }
+  private fun drawnSnapAgeMs(): Long =
+    if (lastDrawnTexAtMs <= 0L) -1L
+    else (SystemClock.elapsedRealtime() - lastDrawnTexAtMs).coerceAtLeast(0L)
   private fun sid(s: String, o: PrimDecoder.Prim): String {
     return s + (if (s.isEmpty()) "" else " ") + o.id.toString() + ":" + "%.0f,%.0f,%.0f".format(o.x, o.y, o.z)
   }
@@ -291,6 +394,10 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       terrainStartLoc = GLES20.glGetUniformLocation(program, "uTerrainStart")
       terrainRangeLoc = GLES20.glGetUniformLocation(program, "uTerrainRange")
       glTextures.clear()
+      // 7.83 C16: la superficie nueva pierde todas las texturas GL.
+      lastDrawnTexIds = emptyList()
+      lastDrawnTexAtMs = 0L
+      lastDrawnTexSeq = 0L
       cube = makeCube()
       sphere = makeSphere()
       cylinder = makeCylinder()
@@ -400,6 +507,10 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       texturedObjects = 0
       meshReferences = 0
       meshObjects = 0
+      // 7.83 C17: el terreno es opaco; fijar el estado antes de dibujarlo
+      // (las pasadas lo cambian y lo restauran, pero el primer frame no).
+      GLES20.glDisable(GLES20.GL_BLEND)
+      GLES20.glDepthMask(true)
       updateTerrain()
       drawTerrain()
       if (DRAW_WATER_SURFACE) drawWater()
@@ -442,6 +553,10 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       var sShapedIds = ""
       var sTexIds = ""
       var sBeigeIds = ""
+      // 7.83 C16/C17: las caras se encolan en la pasada opaca o en la
+      // pasada alfa; el snapshot de texturas dibujadas se publica tras
+      // completar ambas pasadas.
+      val pass = FramePass()
       for (i in 0 until n) {
         val o = objects[i]
         val pose=poseOf(o,objMap)
@@ -481,37 +596,37 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
             val tf = o.texFaces.getOrNull(faceIndex) ?: o.texFaces.firstOrNull()
             val tex = tf?.uuid?.takeUnless { it == NULL_TEXTURE_UUID } ?: o.tex
             val tint = if (tf != null) floatArrayOf(tf.r, tf.g, tf.b, tf.a) else color
-            drawMesh(face.vertices, face.vertexCount, x, y, z, sx, sy, sz, o.yaw, tint, tex,
+            enqueueItem(pass, eyeX, eyeY, eyeZ, face.vertices, face.vertexCount, x, y, z, sx, sy, sz, o.yaw, tint, tex,
               tf?.scaleS ?: o.texScaleS, tf?.scaleT ?: o.texScaleT,
               tf?.offsetS ?: o.texOffsetS, tf?.offsetT ?: o.texOffsetT, tf?.rotation ?: o.texRotation,
-              tf?.texGen ?: 0,0,pose.qx,pose.qy,pose.qz,pose.qw)
+              tf?.texGen ?: 0, 0, pose.qx, pose.qy, pose.qz, pose.qw, KIND_OBJECT)
           }
         } else if (o.meshId.isEmpty() && shaped != null) {
           val face0 = o.texFaces.firstOrNull()
           if (shaped.faceRanges.isEmpty()) {
             val tex0 = face0?.uuid?.takeUnless { it == NULL_TEXTURE_UUID } ?: o.tex
             val tint0 = if (face0 != null) floatArrayOf(face0.r, face0.g, face0.b, face0.a) else color
-            drawMesh(shaped.buf, shaped.count, x, y, z, sx, sy, sz, o.yaw, tint0, tex0,
+            enqueueItem(pass, eyeX, eyeY, eyeZ, shaped.buf, shaped.count, x, y, z, sx, sy, sz, o.yaw, tint0, tex0,
               face0?.scaleS ?: o.texScaleS, face0?.scaleT ?: o.texScaleT,
               face0?.offsetS ?: o.texOffsetS, face0?.offsetT ?: o.texOffsetT,
-              face0?.rotation ?: o.texRotation, face0?.texGen ?: 0, 0, pose.qx,pose.qy,pose.qz,pose.qw)
+              face0?.rotation ?: o.texRotation, face0?.texGen ?: 0, 0, pose.qx, pose.qy, pose.qz, pose.qw, KIND_OBJECT)
           } else {
             for (range in shaped.faceRanges) {
               val tf = o.texFaces.getOrNull(range.primFace) ?: face0
               val tex = tf?.uuid?.takeUnless { it == NULL_TEXTURE_UUID } ?: o.tex
               val tint = if (tf != null) floatArrayOf(tf.r, tf.g, tf.b, tf.a) else color
-              drawMesh(shaped.buf, range.vertexCount, x, y, z, sx, sy, sz, o.yaw, tint, tex,
+              enqueueItem(pass, eyeX, eyeY, eyeZ, shaped.buf, range.vertexCount, x, y, z, sx, sy, sz, o.yaw, tint, tex,
                 tf?.scaleS ?: o.texScaleS, tf?.scaleT ?: o.texScaleT,
                 tf?.offsetS ?: o.texOffsetS, tf?.offsetT ?: o.texOffsetT,
                 tf?.rotation ?: o.texRotation, tf?.texGen ?: 0, range.firstVertex,
-                pose.qx,pose.qy,pose.qz,pose.qw)
+                pose.qx, pose.qy, pose.qz, pose.qw, KIND_OBJECT)
             }
           }
         } else if (isAvatar) {
           // 7.79: dibujar TODOS los avatares con su malla .llm real (antes
           // solo se dibujaba el más cercano y los demás desaparecían al
           // segundo). Nunca una esfera/cápsula sustituta.
-          drawRealAvatar(o, o.id == ownAvatarRec?.id)
+          drawRealAvatar(o, o.id == ownAvatarRec?.id, pass, eyeX, eyeY, eyeZ)
         } else {
           // Never fabricate a cube for a real-world object. Until its primitive
           // shape or mesh LOD is decoded, keep it pending/invisible. This avoids
@@ -519,6 +634,43 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
           // actual Second Life geometry as assets arrive.
           continue
         }
+      }
+      // 7.83 C17: dos pasadas. Opaca primero (blend off, depth-write);
+      // alfa después, de lejos a cerca (blend on, sin depth-write).
+      // El estado se fija una vez por pasada, no por cada drawMesh.
+      try {
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDepthMask(true)
+        for (item in pass.opaque) drawMesh(item)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(false)
+        pass.alpha.sortWith(compareByDescending<DrawItem> { it.dist2 }.thenBy { it.seq })
+        for (item in pass.alpha) drawMesh(item)
+      } finally {
+        GLES20.glDepthMask(true)
+        GLES20.glDisable(GLES20.GL_BLEND)
+      }
+      lastPassOpaque = pass.opaque.size
+      lastPassAlpha = pass.alpha.size
+      lastAlphaTint = pass.alphaTint
+      lastAlphaTex = pass.alphaTex
+      lastAlphaUnknown = pass.alphaUnknown
+      // 7.83 C16: el snapshot de texturas dibujadas se publica solo tras
+      // completar ambas pasadas; si el frame lanzó excepción, no se
+      // publica un snapshot parcial.
+      try {
+        lastDrawnTexIds = pass.drawnTex.take(WorldRenderConfig.TEXTURE_IDS_WINDOW)
+        lastDrawnTexAtMs = SystemClock.elapsedRealtime()
+        lastDrawnTexSeq++
+        lastDrawnTexCount = pass.drawnTex.size
+      } catch(_: Throwable) {}
+      // 7.83: estado del avatar propio en este frame.
+      ownAvatarFrameState = when {
+        ownAvatarRec == null -> "oculto"
+        !pass.ownSeen -> "oculto"
+        !pass.ownDrawn -> "sin-buffers"
+        else -> "visible"
       }
       try { frMuMesh = if (sMeshIds.isEmpty()) "-" else sMeshIds } catch(_: Throwable) {}
       try { frMuShaped = if (sShapedIds.isEmpty()) "-" else sShapedIds } catch(_: Throwable) {}
@@ -544,8 +696,12 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   }
   private var lastStats = 0L
 
+  // 7.83 C17: transparent ya viene decidido por enqueueItem (alfa REAL
+  // de la textura + alfa del tinte). drawMesh ya no decide por tinte ni
+  // cambia el estado de blend/depth: lo fijan las pasadas una vez cada
+  // una (drawWater, fuera de las pasadas, fija su propio estado antes).
   private fun drawMesh(buffer: FloatBuffer?, vertexCount: Int, x: Double, y: Double, z: Double, sx: Float, sy: Float, sz: Float, yaw: Float, color: FloatArray,
-                       textureUuid: String = "", scaleS: Float = 1f, scaleT: Float = 1f, offsetS: Float = 0f, offsetT: Float = 0f, rotation: Float = 0f, texGen: Int = 0, firstVertex: Int = 0, qx: Float = 0f, qy: Float = 0f, qz: Float = 0f, qw: Float = 1f) {
+                       textureUuid: String = "", scaleS: Float = 1f, scaleT: Float = 1f, offsetS: Float = 0f, offsetT: Float = 0f, rotation: Float = 0f, texGen: Int = 0, firstVertex: Int = 0, qx: Float = 0f, qy: Float = 0f, qz: Float = 0f, qw: Float = 1f, transparent: Boolean = false) {
     val b = buffer ?: return
     Matrix.setIdentityM(model, 0)
     Matrix.translateM(model, 0, x.toFloat(), y.toFloat(), z.toFloat())
@@ -566,7 +722,10 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     // Keep the real TextureEntry tint whenever the texture actually uploaded;
     // otherwise use white so the geometry remains visible until the asset arrives.
     val effectiveColor = if (textureUuid.isNotEmpty() && texId == 0) {
-      floatArrayOf(1f, 1f, 1f, 1f)
+      // 7.83 C17: placeholder blanco con el alfa del tinte cuando falta
+      // la textura (antes forzaba alfa 1 y una cara transparente se veía
+      // blanca opaca). El tinte opaco sigue dando blanco opaco.
+      floatArrayOf(1f, 1f, 1f, if (transparent) color[3] else 1f)
     } else {
       color
     }
@@ -581,18 +740,9 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
     GLES20.glUniform1i(samplerLoc, 0)
-    // 7.79: las caras con alfa < 1 (transparencias: ventanas, cristal, humo)
-    // se dibujaban como opacas porque nunca se activaba GL_BLEND: de ahí los
-    // objetos "empalmados" y la visibilidad incorrecta. El shader ya emite
-    // base.a (textura x uColor), así que el blend funciona sin tocar el
-    // shader. Solo para ese dibujo: sin escribir en el depth buffer, para
-    // no tapar lo que hay detrás. El camino opaco queda igual.
-    val transparent = effectiveColor.size >= 4 && effectiveColor[3] < 1f
-    if (transparent) {
-      GLES20.glEnable(GLES20.GL_BLEND)
-      GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
-      GLES20.glDepthMask(false)
-    }
+    // 7.83 C17: sin cambios de blend/depth por dibujo; el estado lo fija
+    // la pasada (opaca: blend off + depth-write; alfa: blend on, sin
+    // depth-write). El shader ya emite base.a (textura x uColor).
     b.position(0)
     GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, STRIDE, b)
     b.position(3)
@@ -601,23 +751,28 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     GLES20.glVertexAttribPointer(uvLoc, 2, GLES20.GL_FLOAT, false, STRIDE, b)
     GLES20.glEnableVertexAttribArray(posLoc); GLES20.glEnableVertexAttribArray(normalLoc); GLES20.glEnableVertexAttribArray(uvLoc)
     GLES20.glDrawArrays(GLES20.GL_TRIANGLES, firstVertex, vertexCount)
-    if (transparent) {
-      GLES20.glDepthMask(true)
-      GLES20.glDisable(GLES20.GL_BLEND)
-    }
     drawCount++
+  }
+  private fun drawMesh(item: DrawItem) {
+    drawMesh(item.buffer, item.vertexCount, item.x, item.y, item.z, item.sx, item.sy, item.sz, item.yaw, item.color,
+      item.textureUuid, item.scaleS, item.scaleT, item.offsetS, item.offsetT, item.rotation, item.texGen,
+      item.firstVertex, item.qx, item.qy, item.qz, item.qw, item.transparent)
   }
   private fun textureFor(uuid: String): Int {
     val key = uuid.lowercase()
-    glTextures[key]?.let { return it }
+    glTextures[key]?.let { return it.id }
     // Take a stable CPU-side copy before uploading. ImageAssets may evict/recycle
     // its LRU bitmap on another thread while the GL thread is uploading.
-    val bitmap = ImageAssets.bitmapCopy(key) ?: return 0
+    // 7.83 C17: la copia viene con su AlphaKind, en la misma lectura
+    // sincronizada, para que la textura GL guarde el metadato.
+    val (bitmap, kind) = ImageAssets.bitmapCopyWithKind(key) ?: return 0
     val names = IntArray(1)
     GLES20.glGenTextures(1, names, 0)
     val id = names[0]
     if (id == 0) return 0
     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id)
+    val pot = fun(v: Int): Boolean = v > 0 && (v and (v - 1)) == 0
+    val isPot = pot(bitmap.width) && pot(bitmap.height)
     try {
       // Clear a stale GL error first; otherwise an unrelated previous draw call
       // can make a perfectly valid texture upload look like a failure.
@@ -625,8 +780,6 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
       GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
       GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-      val pot = fun(v: Int): Boolean = v > 0 && (v and (v - 1)) == 0
-      val isPot = pot(bitmap.width) && pot(bitmap.height)
       if (isPot) {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT)
@@ -640,23 +793,29 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       }
       val err = GLES20.glGetError()
       if (err != GLES20.GL_NO_ERROR) {
+        // 7.83: contar el fallo y guardar el código: un bitmap que falla
+        // al subir se veía como beige, indistinguible de "aún no descargada".
+        glUploadFail++
+        lastGlErr = "0x" + err.toString(16).uppercase()
         GLES20.glDeleteTextures(1, intArrayOf(id), 0)
         try { bitmap.recycle() } catch(_: Throwable) {}
         return 0
       }
     } catch (_: Throwable) {
+      glUploadFail++
       try { GLES20.glDeleteTextures(1, intArrayOf(id), 0) } catch(_: Throwable) {}
       try { bitmap.recycle() } catch(_: Throwable) {}
       return 0
     }
+    if (!isPot) npotCount++
     try { bitmap.recycle() } catch(_: Throwable) {}
-    glTextures[key] = id
+    glTextures[key] = GlTexture(id, kind)
     // 7.82 C12: tope de texturas GL 256 (era 192), a juego con la
     // caché de bitmaps de 384.
     while (glTextures.size > 256) {
       val oldestKey = glTextures.keys.firstOrNull { it !in TerrainComposition.textureIds().map(String::lowercase) } ?: break
       val oldest = glTextures.remove(oldestKey) ?: continue
-      GLES20.glDeleteTextures(1, intArrayOf(oldest), 0)
+      GLES20.glDeleteTextures(1, intArrayOf(oldest.id), 0)
     }
     return id
   }
@@ -714,7 +873,11 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     return "(" + fmtF(a[0]) + "," + fmtF(a[1]) + "," + fmtF(a[2]) + ")"
   }
 
-  private fun drawRealAvatar(av: PrimDecoder.Prim, isOwn: Boolean = false) {
+  // 7.83 C17: el avatar ya no dibuja directo: encola sus 3 mallas en la
+  // pasada opaca (base forzada opaca; la ropa/transparencia es H2).
+  // Marca en pass si el avatar propio se vio en el frame y si llegó a
+  // encolarse (sin buffers = "sin-buffers" en GFX-DIAG).
+  private fun drawRealAvatar(av: PrimDecoder.Prim, isOwn: Boolean = false, pass: FramePass, eyeX: Double, eyeY: Double, eyeZ: Double) {
     loadAvatarAssets()
     val x = av.x - 128.0
     val y = av.z
@@ -734,15 +897,21 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     val upperTex = tex(AvatarAppearanceState.TEX_UPPER_BAKED)
     val lowerTex = tex(AvatarAppearanceState.TEX_LOWER_BAKED)
     val headTex = tex(AvatarAppearanceState.TEX_HEAD_BAKED)
+    if (isOwn) pass.ownSeen = true
+    var enqueued = false
     if (avatarUpper != null && avatarUpperVerts > 0) {
-      drawMesh(avatarUpper, avatarUpperVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, upperTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW)
+      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarUpper, avatarUpperVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, upperTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
+      enqueued = true
     }
     if (avatarLower != null && avatarLowerVerts > 0) {
-      drawMesh(avatarLower, avatarLowerVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, lowerTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW)
+      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarLower, avatarLowerVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, lowerTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
+      enqueued = true
     }
     if (avatarHead != null && avatarHeadVerts > 0) {
-      drawMesh(avatarHead, avatarHeadVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, headTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW)
+      enqueueItem(pass, eyeX, eyeY, eyeZ, avatarHead, avatarHeadVerts, x, y, z, 1f, 1f, 1f, av.yaw, neutral, headTex, 1f, 1f, 0f, 0f, 0f, 0, 0, av.rotX, av.rotY, av.rotZ, av.rotW, KIND_AVATAR)
+      enqueued = true
     }
+    if (isOwn && enqueued) pass.ownDrawn = true
   }
 
   private fun drawTerrain() {
@@ -796,7 +965,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     GLES20.glEnable(GLES20.GL_BLEND)
     GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
     GLES20.glDepthMask(false)
-    drawMesh(b, 6, 0.0, WATER_LEVEL.toDouble(), 0.0, 256f, 1f, 256f, 0f, floatArrayOf(0.10f, 0.34f, 0.50f, 0.48f))
+    drawMesh(b, 6, 0.0, WATER_LEVEL.toDouble(), 0.0, 256f, 1f, 256f, 0f, floatArrayOf(0.10f, 0.34f, 0.50f, 0.48f), "", 1f, 1f, 0f, 0f, 0f, 0, 0, 0f, 0f, 0f, 1f, true)
     GLES20.glDepthMask(true)
     GLES20.glDisable(GLES20.GL_BLEND)
   }
@@ -901,13 +1070,20 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     val v = compile(GLES20.GL_VERTEX_SHADER, vs); val f = compile(GLES20.GL_FRAGMENT_SHADER, fs); val p = GLES20.glCreateProgram()
     GLES20.glAttachShader(p,v); GLES20.glAttachShader(p,f); GLES20.glLinkProgram(p); val ok = IntArray(1); GLES20.glGetProgramiv(p,GLES20.GL_LINK_STATUS,ok,0); if (ok[0] == 0) throw IllegalStateException(GLES20.glGetProgramInfoLog(p)); GLES20.glDeleteShader(v); GLES20.glDeleteShader(f); return p
   }
-  fun gfxLine(): String = "GFX-DIAG backend=GLES fps=$fps firstFrameMs=$firstFrameLatencyMs surfaceCreated=" + (if (glSurfaceCreated) "si" else "no") + " surfaceChanged=" + (if (glSurfaceChanged) "si" else "no") + " holderValid=" + (if (try { view?.holder?.surface?.isValid == true } catch (_: Throwable) { false }) "si" else "no") + " shown=" + (if (try { view?.isShown == true } catch (_: Throwable) { false }) "si" else "no") + " obj=$sceneObjects meshRef=$meshReferences meshReady=$meshObjects tex=" + texturedObjects + " terrainTex=" + (if (terrainTextureUuid.isNotEmpty()) terrainTextureUuid.take(8) else "-") + " terrainGpu=$terrainGpuTextures terrainBmp=$terrainBitmapHits/$terrainBitmapMisses" + " cacheGPU=" + glTextures.size + " draws=$drawCount terrain=" + TerrainMesh.patchesGot() + "/256 water=" + (if (DRAW_WATER_SURFACE) "on" else "off") + " frameAgeMs=" + frameAgeMs() + " startOk=" + (if (startOk) "si" else "no") + " fase=$lastFase initErr=" + (initError ?: "-") + " eye=" + "%.1f,%.1f,%.1f".format(targetX + cos(orbitYaw)*orbitDistance, targetY + sin(orbitPitch)*orbitDistance, targetZ + sin(orbitYaw)*orbitDistance) + " target=" + "%.1f,%.1f,%.1f".format(targetX,targetY,targetZ) + " terrEye=" + (if (eyeTerrainH.isFinite()) "%.1f".format(eyeTerrainH) else "-") + " " + TerrainComposition.status() + " " + ImageAssets.status() + " " + TexFetch.status() + " " + MeshAssets.status() + " " + PrimShapes.status()
+  fun gfxLine(): String = "GFX-DIAG backend=GLES fps=$fps firstFrameMs=$firstFrameLatencyMs surfaceCreated=" + (if (glSurfaceCreated) "si" else "no") + " surfaceChanged=" + (if (glSurfaceChanged) "si" else "no") + " holderValid=" + (if (try { view?.holder?.surface?.isValid == true } catch (_: Throwable) { false }) "si" else "no") + " shown=" + (if (try { view?.isShown == true } catch (_: Throwable) { false }) "si" else "no") + " obj=$sceneObjects meshRef=$meshReferences meshReady=$meshObjects tex=" + texturedObjects + " terrainTex=" + (if (terrainTextureUuid.isNotEmpty()) terrainTextureUuid.take(8) else "-") + " terrainGpu=$terrainGpuTextures terrainBmp=$terrainBitmapHits/$terrainBitmapMisses" + " cacheGPU=" + glTextures.size + " draws=$drawCount passes=" + lastPassOpaque + "/" + lastPassAlpha + " alphaWhy=tint:" + lastAlphaTint + ",tex:" + lastAlphaTex + ",unknown:" + lastAlphaUnknown + " avatar=" + ownAvatarFrameState + " drawnTex=" + lastDrawnTexCount + " drawnMiss=" + drawnMissCount() + " snapAgeMs=" + drawnSnapAgeMs() + " glUploadFail=" + glUploadFail + " lastGlErr=" + lastGlErr + " npot=" + npotCount + " water=" + (if (DRAW_WATER_SURFACE) "on" else "off") + " frameAgeMs=" + frameAgeMs() + " startOk=" + (if (startOk) "si" else "no") + " fase=$lastFase initErr=" + (initError ?: "-") + " eye=" + "%.1f,%.1f,%.1f".format(targetX + cos(orbitYaw)*orbitDistance, targetY + sin(orbitPitch)*orbitDistance, targetZ + sin(orbitYaw)*orbitDistance) + " target=" + "%.1f,%.1f,%.1f".format(targetX,targetY,targetZ) + " terrEye=" + (if (eyeTerrainH.isFinite()) "%.1f".format(eyeTerrainH) else "-") + " " + TerrainComposition.status() + " " + ImageAssets.status() + " " + TexFetch.status() + " " + MeshAssets.status() + " " + PrimShapes.status()
   fun sunState(): String = "WORLD-SCENE backend=GLES mesh=real-sl avatarMesh=" + avatarAssetState + " terrainPatches=" + TerrainMesh.patchesGot()
-  fun projectLabel(fx: Double, fy: Double, fz: Double): Pair<Float,Float>? = null
   fun frameAgeMs(): Long = if (lastFrame > 0L) (SystemClock.elapsedRealtime() - lastFrame).coerceAtLeast(0L) else -1L
   fun touchAgeMs(): Long = if (lastTouch > 0L) (SystemClock.elapsedRealtime() - lastTouch).coerceAtLeast(0L) else -1L
   fun isAlive(): Boolean = running
-  fun stop() { running = false; try { view?.setOnTouchListener(null); view?.onPause() } catch (_: Throwable) {} }
+  fun stop() {
+    running = false
+    // 7.83 C16: sin renderer no hay snapshot válido.
+    lastDrawnTexIds = emptyList()
+    lastDrawnTexAtMs = 0L
+    lastDrawnTexSeq = 0L
+    ownAvatarFrameState = "sin-3d"
+    try { view?.setOnTouchListener(null); view?.onPause() } catch (_: Throwable) {}
+  }
 
   companion object {
     private const val STRIDE = 8 * 4
@@ -920,6 +1096,19 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     private const val TERRAIN_STEP = 2
     private const val MAX_OBJECTS = WorldRenderConfig.OBJECT_PUBLISH_BUDGET
     private const val NULL_TEXTURE_UUID = "00000000-0000-0000-0000-000000000000"
+    private const val KIND_OBJECT = 0
+    private const val KIND_AVATAR = 1
+    // 7.83 C16: último snapshot de texturas de geometría dibujada.
+    // Lo lee AgentLoop.textureNeeds() (hilo IO); lo escribe el hilo GL.
+    // Se publica solo tras completar un frame entero; se limpia en stop()
+    // y al recrear la superficie (las texturas GL se pierden ahí).
+    @Volatile var lastDrawnTexIds: List<String> = emptyList()
+    @Volatile var lastDrawnTexAtMs = 0L
+    @Volatile var lastDrawnTexSeq = 0L
+    fun drawnTexFresh(): Boolean =
+      lastDrawnTexIds.isNotEmpty() &&
+        lastDrawnTexAtMs > 0L &&
+        (SystemClock.elapsedRealtime() - lastDrawnTexAtMs) <= WorldRenderConfig.DRAWN_TEX_MAX_AGE_MS
     private const val VERTEX = """
       attribute vec3 aPosition; attribute vec3 aNormal; attribute vec2 aUv; uniform mat4 uMvp; varying vec3 vNormal; varying vec2 vUv; varying vec3 vTerrainPos; varying vec3 vLocalPos;
       void main(){ gl_Position=uMvp*vec4(aPosition,1.0); vNormal=aNormal; vUv=vec2(aUv.x,1.0-aUv.y); vTerrainPos=aPosition; vLocalPos=aPosition; }

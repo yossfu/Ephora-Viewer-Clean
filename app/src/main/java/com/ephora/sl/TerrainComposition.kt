@@ -6,6 +6,10 @@ object TerrainComposition {
   @Volatile private var details: List<String> = emptyList()
   @Volatile private var starts: List<Float> = emptyList()
   @Volatile private var ranges: List<Float> = emptyList()
+  // 7.83: nombre de la región del último RegionHandshake (Low 148).
+  // La app lo descartaba; el reporte necesita region=<nombre|?>.
+  @Volatile var regionName: String = ""
+    private set
   @Volatile var lastError: String? = null
     private set
 
@@ -13,6 +17,7 @@ object TerrainComposition {
     details = emptyList()
     starts = emptyList()
     ranges = emptyList()
+    regionName = ""
     lastError = null
   }
 
@@ -43,7 +48,11 @@ object TerrainComposition {
       skip(4) // RegionFlags U32
       skip(1) // SimAccess U8
       val nameLen = readU8()
-      skip(nameLen) // SimName Variable 1
+      // 7.83: guardar el SimName en vez de descartarlo (region=<nombre|?>).
+      // Si está truncado, need() lanza y el handshake entero falla como antes.
+      need(nameLen)
+      val simName = String(payload.copyOfRange(p, p + nameLen), Charsets.UTF_8)
+      p += nameLen
       skip(16) // SimOwner LLUUID
       skip(1) // IsEstateManager BOOL
       skip(4) // WaterHeight F32
@@ -56,6 +65,7 @@ object TerrainComposition {
       details = ids.drop(4)
       starts = hs
       ranges = rs
+      regionName = simName
       lastError = null
       return status()
     } catch (e: Throwable) {

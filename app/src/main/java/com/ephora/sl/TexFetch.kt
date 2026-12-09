@@ -146,14 +146,6 @@ object TexFetch {
     return added
   }
 
-  /** Compatibility hook for a TextureEntry event; actual work stays in the bounded queue. */
-  fun kick(onLine: (String) -> Unit) {
-    try {
-      val uuid = PrimDecoder.pollTexFull()?.lowercase() ?: return
-      if (requestVisible(listOf(uuid), 1) > 0) onLine("TEX-QUEUE id8=" + uuid.take(8))
-    } catch (_: Throwable) {}
-  }
-
   private fun textureBaseUrls(): List<String> {
     val out = LinkedHashSet<String>()
     try { CapsManager.caps["ViewerAsset"]?.takeIf { it.isNotBlank() }?.let { out.add(it) } } catch (_: Throwable) {}

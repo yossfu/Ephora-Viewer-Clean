@@ -16,6 +16,9 @@ object WorldRenderConfig {
   // primero; lo lejano llega después por el avance de Far.
   const val TEXTURE_IDS_WINDOW = 256
   const val TEXTURE_REQUESTS_PER_KICK = 48
+  // 7.83 C16: edad máxima de un snapshot de texturas dibujadas para que
+  // cuente como "dibujado" en textureNeeds(); más viejo = fallback.
+  const val DRAWN_TEX_MAX_AGE_MS = 2500L
   // 7.82 C13: rescate UDP de 4 transferencias a la vez (eran 2).
   const val UDP_TEXTURE_ACTIVE = 4
   const val MESH_VISIBLE_WINDOW = 384

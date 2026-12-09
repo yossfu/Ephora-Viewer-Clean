@@ -185,13 +185,13 @@ class MainActivity : ComponentActivity() {
         val edad = ((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))
         val txt = try { lastUdp.takeLast(12000) } catch(_: Throwable) { "" }
         val sum = try { txt.lines().take(3).joinToString("\n")} catch(_: Throwable) { "" }
-        StreamBridge.Snap("7.57", try { phase.text.toString() } catch(_: Throwable) { "?" }, edad, txt, sum)
+        StreamBridge.Snap(BuildConfig.VERSION_NAME, try { phase.text.toString() } catch(_: Throwable) { "?" }, edad, txt, sum)
       } catch(_: Throwable) { null }
     }
     fun bootSnap(): StreamBridge.Snap? {
       return try {
         val txt = try { "EPHORA arranque app=" + BuildConfig.VERSION_NAME + " ndk=" + NdkCore.helloSafe() + " device=" + Build.MANUFACTURER + " " + Build.MODEL + " sdk=" + Build.VERSION.SDK_INT + " grid=" + lastGrid } catch(_: Throwable) { "EPHORA arranque" }
-        StreamBridge.Snap("7.57", "arranque", "?", txt, txt)
+        StreamBridge.Snap(BuildConfig.VERSION_NAME, "arranque", "?", txt, txt)
       } catch(_: Throwable) { null }
     }
     fun snapOrBoot(): StreamBridge.Snap? {
@@ -366,9 +366,74 @@ class MainActivity : ComponentActivity() {
       renderChatList()
       try { renderEndDrawer() } catch(_: Throwable) {}
     }
+    // 7.83: buildReport() partido en secciones con nombre (antes era una
+    // sola línea gigante). Contenido idéntico salvo: sin la línea de
+    // pruebas sintéticas (D1), CAPS-TEX cableado (D5), línea region=,
+    // línea TEX-PLAN, y ImageAssets.status() una sola vez (la que vive
+    // dentro de gfxLine(); la de PING-ESTADO era duplicada). La versión
+    // hardcodeada antigua (D4) ya no existe en ningún Snap/SessionSnap:
+    // todos usan BuildConfig.VERSION_NAME.
     fun buildReport(): String {
       val df = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
-      return "EPHORA DEBUG "+df.format(Date())+"\napp="+BuildConfig.VERSION_NAME+"\nndk="+NdkCore.helloSafe()+"\ndevice="+Build.MANUFACTURER+" "+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+"\ngrid="+lastGrid+"\nuser="+lastUser.replace("\"","")+"\nstart="+lastStart+"\nsesion="+sesionFlag+" circuitoEdadS="+((if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?"))+"\nfase="+phase.text+"\n---login---\n"+lastOut+"\n---caps---\n"+lastCaps+"\n---udp---\n"+udpHsLatch+"\n"+lastUdp+"\nCHAT-RX-ESTADO n="+ChatManager.rxCount+"\nIM-RX-ESTADO n="+ChatManager.imRxCount+"\n---chat---\n"+chatRing.joinToString("\n")+"\nACK-COUNT n="+ChatManager.ackTxTotal+" rxmsg="+ChatManager.ackTotal+"\n"+AgentLoop.nearLine+"\n"+AgentLoop.coarseRateLine()+"\nORACULO "+AgentLoop.sintLine+" | "+AgentLoop.destLine+"\nTHROTTLE-ESTADO "+AgentLoop.throttleLine()+"\n"+PrimDecoder.respLine()+"\n---movimiento---\n"+movRing.joinToString("\n")+"\nCAM-INTERES "+AgentLoop.camReport()+"\n"+AgentLoop.ownAvatarLine()+"\n"+AvatarAppearanceState.bakedLine()+" | "+(try { renderer3d?.sunState() ?: "sin-3d" } catch(_: Throwable) { "sin-3d" })+"\nPING-ESTADO tx="+AgentLoop.pingTx+" ultimo="+AgentLoop.lastPingId+"\\n"+ImageAssets.status()+"\\nLOGIN-UI tarjeta userFull="+vis(userFull)+" pw="+vis(pw)+" btnEnter="+vis(btnEnter)+" loginView="+vis(loginView)+" view3d="+vis(view3d)+" panel="+(try { panelHost?.currentId() ?: "-" } catch(_: Throwable) { "?" })+"\n"+UdpCircuit.rxCountLine()+"STREAM streamDev="+streamDevId+" "+StreamBridge.lastState+"\n---gfx---\n"+(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })+"\nTERRA nPk="+TerrainMesh.nPk+" patches="+TerrainMesh.patchesGot()+"/256 "+TerrainMesh.coverageStatus()+" min="+TerrainMesh.minH+" max="+TerrainMesh.maxH+"\n"+PrimDecoder.meshStatus()+"\nPRIMS-DEC terse="+PrimDecoder.nTerse+"/"+PrimDecoder.nObjTerse+"(q="+PrimDecoder.nTerseQ+" f="+PrimDecoder.nTerseF+") comp="+PrimDecoder.nComp+"/"+PrimDecoder.nObjComp+" full="+PrimDecoder.nFull+"/"+PrimDecoder.nObjFull+" cached="+PrimDecoder.nCached+" kill="+PrimDecoder.nKill+"\n"+PrimDecoder.estadoFijo()+"\n"+AgentLoop.descTop()+"\n"+AgentLoop.imgPendiente()+"\n"+AgentLoop.terrenoPend()+"\n"+ImageAssets.pendingTop()+"\n"+PrimDecoder.pubLine()+"\nADV-PUB "+PrimDecoder.pubDiffLatch+"\n"+PrimDecoder.advSceneLine()+"\n"+PrimDecoder.shapeMuestra()+"\n"+PrimDecoder.fullTexLine()+"\n"+PrimDecoder.advReqLatch+"\n"+(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })+"\n"+PrimDecoder.censoLine()+"\n"+PrimDecoder.tiposLine()+"\n---fin---"
+      val sb = StringBuilder()
+      // Cabecera.
+      sb.append("EPHORA DEBUG ").append(df.format(Date()))
+      sb.append("\napp=").append(BuildConfig.VERSION_NAME)
+      sb.append("\nndk=").append(NdkCore.helloSafe())
+      sb.append("\ndevice=").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
+      sb.append(" sdk=").append(Build.VERSION.SDK_INT)
+      sb.append("\ngrid=").append(lastGrid)
+      sb.append("\n").append(try { AgentLoop.regionLine() } catch(_: Throwable) { "region=? handle=?" })
+      sb.append("\nuser=").append(lastUser.replace("\"", ""))
+      sb.append("\nstart=").append(lastStart)
+      sb.append("\nsesion=").append(sesionFlag)
+      sb.append(" circuitoEdadS=").append(if (mundoT0 > 0L) ((System.currentTimeMillis() - mundoT0) / 1000L).toString() else "?")
+      sb.append("\nfase=").append(phase.text)
+      // Login y caps.
+      sb.append("\n---login---\n").append(lastOut)
+      sb.append("\n---caps---\n").append(lastCaps)
+      sb.append("\n").append(try { CapsManager.textureCapsStatus() } catch(_: Throwable) { "CAPS-TEX error" })
+      // UDP y chat.
+      sb.append("\n---udp---\n").append(udpHsLatch).append("\n").append(lastUdp)
+      sb.append("\nCHAT-RX-ESTADO n=").append(ChatManager.rxCount)
+      sb.append("\nIM-RX-ESTADO n=").append(ChatManager.imRxCount)
+      sb.append("\n---chat---\n").append(chatRing.joinToString("\n"))
+      sb.append("\nACK-COUNT n=").append(ChatManager.ackTxTotal).append(" rxmsg=").append(ChatManager.ackTotal)
+      sb.append("\n").append(AgentLoop.nearLine)
+      sb.append("\n").append(AgentLoop.coarseRateLine())
+      sb.append("\n").append(AgentLoop.destLine)
+      sb.append("\nTHROTTLE-ESTADO ").append(AgentLoop.throttleLine())
+      sb.append("\n").append(PrimDecoder.respLine())
+      // Movimiento.
+      sb.append("\n---movimiento---\n").append(movRing.joinToString("\n"))
+      sb.append("\nCAM-INTERES ").append(AgentLoop.camReport())
+      sb.append("\n").append(AgentLoop.ownAvatarLine())
+      sb.append("\n").append(AvatarAppearanceState.bakedLine()).append(" | ").append(try { renderer3d?.sunState() ?: "sin-3d" } catch(_: Throwable) { "sin-3d" })
+      sb.append("\nPING-ESTADO tx=").append(AgentLoop.pingTx).append(" ultimo=").append(AgentLoop.lastPingId)
+      sb.append("\\nLOGIN-UI tarjeta userFull=").append(vis(userFull)).append(" pw=").append(vis(pw)).append(" btnEnter=").append(vis(btnEnter)).append(" loginView=").append(vis(loginView)).append(" view3d=").append(vis(view3d)).append(" panel=").append(try { panelHost?.currentId() ?: "-" } catch(_: Throwable) { "?" })
+      sb.append("\n").append(UdpCircuit.rxCountLine()).append("STREAM streamDev=").append(streamDevId).append(" ").append(StreamBridge.lastState)
+      // GFX y escena.
+      sb.append("\n---gfx---\n").append(try { renderer3d?.gfxLine() ?: (if (gfxExitLatch != "?") "3D-cerrado " + gfxExitLatch else if (gfxOpenLatch != "?") "3D-cerrado " + gfxOpenLatch else "3D-cerrado") } catch(_: Throwable) { "GFX-DIAG error" })
+      sb.append("\nTERRA nPk=").append(TerrainMesh.nPk).append(" patches=").append(TerrainMesh.patchesGot()).append("/256 ").append(TerrainMesh.coverageStatus()).append(" min=").append(TerrainMesh.minH).append(" max=").append(TerrainMesh.maxH)
+      sb.append("\n").append(PrimDecoder.meshStatus())
+      sb.append("\nPRIMS-DEC terse=").append(PrimDecoder.nTerse).append("/").append(PrimDecoder.nObjTerse).append("(q=").append(PrimDecoder.nTerseQ).append(" f=").append(PrimDecoder.nTerseF).append(") comp=").append(PrimDecoder.nComp).append("/").append(PrimDecoder.nObjComp).append(" full=").append(PrimDecoder.nFull).append("/").append(PrimDecoder.nObjFull).append(" cached=").append(PrimDecoder.nCached).append(" kill=").append(PrimDecoder.nKill)
+      sb.append("\n").append(PrimDecoder.estadoFijo())
+      sb.append("\n").append(AgentLoop.descTop())
+      sb.append("\n").append(AgentLoop.imgPendiente())
+      sb.append("\n").append(try { AgentLoop.lastTexPlanLine } catch(_: Throwable) { "TEX-PLAN error" })
+      sb.append("\n").append(AgentLoop.terrenoPend())
+      sb.append("\n").append(ImageAssets.pendingTop())
+      sb.append("\n").append(PrimDecoder.pubLine())
+      sb.append("\nADV-PUB ").append(PrimDecoder.pubDiffLatch)
+      sb.append("\n").append(PrimDecoder.advSceneLine())
+      sb.append("\n").append(PrimDecoder.shapeMuestra())
+      sb.append("\n").append(PrimDecoder.fullTexLine())
+      sb.append("\n").append(PrimDecoder.advReqLatch)
+      sb.append("\n").append(try { renderer3d?.frameLine() ?: "ADV-FRAME sin-3d" } catch(_: Throwable) { "ADV-FRAME error" })
+      sb.append("\n").append(PrimDecoder.censoLine())
+      sb.append("\n").append(PrimDecoder.tiposLine())
+      sb.append("\n---fin---")
+      return sb.toString()
     }
     fun snapSession(): StreamBridge.SessionSnap? {
       return try {
@@ -376,7 +441,7 @@ class MainActivity : ComponentActivity() {
         if (s.agentId.isBlank()) return null
         val req = try { Regex("reqId=(\\S+)").findAll(lastOut).lastOrNull()?.groupValues?.getOrNull(1) ?: "?" } catch(_: Throwable) { "?" }
         val head = try { buildReport().lines().take(40).joinToString(" | ") } catch(_: Throwable) { "" }
-        StreamBridge.SessionSnap("7.57", req, try { s.agentId.takeLast(4) } catch(_: Throwable) { "?" }, try { s.seedCap.takeLast(4) } catch(_: Throwable) { "?" }, try { CapsManager.capsCount } catch(_: Throwable) { -1 }, try { s.simPort } catch(_: Throwable) { -1 }, head)
+        StreamBridge.SessionSnap(BuildConfig.VERSION_NAME, req, try { s.agentId.takeLast(4) } catch(_: Throwable) { "?" }, try { s.seedCap.takeLast(4) } catch(_: Throwable) { "?" }, try { CapsManager.capsCount } catch(_: Throwable) { -1 }, try { s.simPort } catch(_: Throwable) { -1 }, head)
       } catch(_: Throwable) { null }
     }
 
@@ -560,7 +625,6 @@ class MainActivity : ComponentActivity() {
           try { gfxExitLatch = "?" } catch(_: Throwable) {}
           udpLog("3D-ABIERTO")
           try { udpLog(r.sunState() + " surf=" + surface3d.width + "x" + surface3d.height) } catch(_: Throwable) {}
-          try { AgentLoop.sintTestOnce() } catch(_: Throwable) {}
           try { udpLog("GFX-OPEN " + gfxOpenLatch) } catch(_: Throwable) {}
         } catch(e: Throwable) {
           try { opening3d = false } catch(_: Throwable) {}

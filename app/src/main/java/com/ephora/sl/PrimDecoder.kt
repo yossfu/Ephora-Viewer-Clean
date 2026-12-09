@@ -263,6 +263,7 @@ object PrimDecoder {
     try { estadoLatch = "" } catch(_: Throwable) {}
     try { texEstadoLatch = "" } catch(_: Throwable) {}
     try { attachEstadoLatch = "" } catch(_: Throwable) {}
+    try { lastEstadoMs = 0L } catch(_: Throwable) {}
     try { sixtyLastEmit = 0L } catch(_: Throwable) {}
     try { diagLatch = "" } catch(_: Throwable) {}
   }
@@ -462,6 +463,8 @@ object PrimDecoder {
   @Volatile var estadoLatch = ""
   @Volatile var texEstadoLatch = ""
   @Volatile var attachEstadoLatch = ""
+  // 7.83: cuándo se actualizó por última vez el PRIMS-ESTADO (cada 30 s).
+  @Volatile var lastEstadoMs = 0L
   @Volatile var pubLast = 0
   @Volatile var recsLast = 0
   fun pubLine(): String {
@@ -482,6 +485,9 @@ object PrimDecoder {
     try { if (d.isNotEmpty() && out.isNotEmpty()) out += "\n" } catch(_: Throwable) {}
     try { if (d.isNotEmpty()) out += "FIJO-DIAG " + d } catch(_:Throwable) {}
     try { if (out.isEmpty()) out = "FIJO-sin-estado-aun" } catch(_: Throwable) {}
+    // 7.83: edad del último PRIMS-ESTADO (los latches solo se actualizan
+    // cada 30 s; sin edad no se sabe si el dato es fresco o de hace horas).
+    try { if (lastEstadoMs > 0L) out += " ageMs=" + (System.currentTimeMillis() - lastEstadoMs) } catch(_: Throwable) {}
     return out.trim()
   }
   private fun stashSkA(muId: Long, muIlen: Int, muPc: Int, muIn: String, o: Int, size: Int, p: ByteArray) {
@@ -599,7 +605,7 @@ object PrimDecoder {
       }
       return n
     } catch(_: Throwable) { return 0 }
-  }  fun pollTexFull(): String? { try { synchronized(recs) { for (r in recs.values) { if (r.tex.isNotEmpty()) return r.tex } } } catch(_: Throwable) {}; return null }
+  }
   private val texIds = LinkedHashSet<Long>()
   private var lastTexSum = 0L
   private fun stashFirst(got: Int, id: Long, x: Double, y: Double, z: Double) {
@@ -1448,6 +1454,7 @@ object PrimDecoder {
         val estLine = "PRIMS-ESTADO terse=" + nTerse + "/" + nObjTerse + "(q=" + nTerseQ + " f=" + nTerseF + ") comp=" + nComp + "/" + nObjComp + " full=" + nFull + "/" + nObjFull + " cached=" + nCached + " kill=" + nKill + "(hit=" + nKillHit + " miss=" + nKillMiss + ") fuera=" + nFueraRango + " lenMalo=" + nLenMalo + " escMala=" + nEscMala + " zeroFix=" + nZeroFix + " obj=" + count() + " reqMultPend=" + (try { synchronized(recs) { reqMultPend.size } } catch(_: Throwable) { -1 }) + " reqMultSent=" + nReqMultSent + " reqMultPk=" + nReqMultPk + " FUERA-MUESTRA " + (if (fueraMuestra.isEmpty()) "ninguna" else fueraMuestra)
         try { estadoLatch = estLine } catch(_: Throwable) {}
         try { diagLatch = sixtySticky + " | " + brHistLine() + " | " + shapeLine() } catch(_: Throwable) {}
+        try { lastEstadoMs = now } catch(_: Throwable) {}
         return estLine
       }
       return null

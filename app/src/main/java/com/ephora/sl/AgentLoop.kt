@@ -1,4 +1,5 @@
 package com.ephora.sl
+import android.os.SystemClock
 import kotlinx.coroutines.*
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -319,15 +320,47 @@ object AgentLoop {
   }
   val imgHexDone = LinkedHashSet<String>()
   var loopT0 = 0L
-  var sintDone = false
-  @Volatile var sintLine = "synthetic-tests-disabled"
   @Volatile var destLine = "IMAGE-DEST pendiente"
-  fun sintTestOnce() {
-    try {
-      if (sintDone) return
-      sintDone = true
-      sintLine = "synthetic-tests-disabled"
-    } catch (_: Throwable) {}
+  // 7.83: handle de la región del último AgentMovementComplete (Low 250):
+  // Data.Position (12 B) en offset 32, LookAt (12 B) en 44, RegionHandle
+  // U64 en offset 56, Timestamp U32 en 64 (message_template.msg v2.0).
+  // -1 = aún no recibido (sin entrada a la región).
+  @Volatile var regionHandle = -1L
+  // 7.83 C16: última línea TEX-PLAN del kick de 1 s (va al reporte).
+  @Volatile var lastTexPlanLine = "TEX-PLAN sin-kick-aun"
+  fun regionLine(): String {
+    val name = try { TerrainComposition.regionName } catch(_: Throwable) { "" }
+    val handle = try { regionHandle } catch(_: Throwable) { -1L }
+    return "region=" + (if (name.isNotEmpty()) name else "?") +
+      " handle=" + (if (handle >= 0L) "0x" + handle.toString(16).uppercase().padStart(16, '0') else "?")
+  }
+  // 7.83 C16: necesidad de texturas unificada con tiers. Tier 0 =
+  // terreno + appearance propia (siempre primero); tier 1 = geometría
+  // dibujada en el último frame (snapshot fresco) o entrante si el
+  // snapshot es viejo; tier 2 = entrante (solo cuando hay snapshot).
+  // (pública porque textureNeeds() la expone en su firma).
+  data class TexNeed(val id: String, val tier: Int)
+  fun textureNeeds(): List<TexNeed> {
+    return try {
+      val out = ArrayList<TexNeed>()
+      val seen = HashSet<String>()
+      fun add(id: String, tier: Int) {
+        val key = id.lowercase()
+        if (key.isEmpty() || key == "00000000-0000-0000-0000-000000000000") return
+        if (!seen.add(key)) return
+        out.add(TexNeed(key, tier))
+      }
+      try { for (id in TerrainComposition.textureIds()) add(id, 0) } catch(_: Throwable) {}
+      try { for (id in AvatarAppearanceState.textures()) add(id, 0) } catch(_: Throwable) {}
+      val drawnFresh = try { SlWorldRenderer.drawnTexFresh() } catch(_: Throwable) { false }
+      if (drawnFresh) {
+        try { for (id in SlWorldRenderer.lastDrawnTexIds) add(id, 1) } catch(_: Throwable) {}
+      }
+      val incoming = try { PrimDecoder.texList(px, py, pz, WorldRenderConfig.TEXTURE_IDS_WINDOW) } catch(_: Throwable) { emptyList<String>() }
+      val incomingTier = if (drawnFresh) 2 else 1
+      try { for (id in incoming) add(id, incomingTier) } catch(_: Throwable) {}
+      out
+    } catch(_: Throwable) { emptyList() }
   }
   fun sendImageReqBody(src: String = "tick"): Boolean {
     return try {
@@ -337,12 +370,13 @@ object AgentLoop {
       if (s.agentId.isBlank() || s.sessionId.isBlank() || s.simPort == 0) return false
 
       val now = System.currentTimeMillis()
-      val ids = (TerrainComposition.textureIds() + PrimDecoder.texList(px, py, pz) + AvatarAppearanceState.textures()).filter { it.isNotBlank() }.distinct()
-      // 7.82 C13: las texturas en forbidden (403 agotado) van primero:
-      // son las que solo el UDP puede rescatar. Orden estable: dentro de
-      // cada grupo se mantiene el orden por distancia. Sin cambio en la
-      // regla HTTP-first ni en los 10 s/15 s/10 intentos.
-      val orderedIds = try { ids.sortedBy { if (TexFetch.isForbidden(it)) 0 else 1 } } catch(_: Throwable) { ids }
+      // 7.83 C16: tiers terreno/appearance -> dibujadas -> entrantes;
+      // dentro de cada tier, las forbidden (403 agotado) primero, porque
+      // son las que solo el UDP puede rescatar. Orden estable.
+      val needs = try { textureNeeds() } catch(_: Throwable) { emptyList<TexNeed>() }
+      val orderedIds = try {
+        needs.sortedWith(compareBy<TexNeed>({ it.tier }, { if (TexFetch.isForbidden(it.id)) 0 else 1 })).map { it.id }
+      } catch(_: Throwable) { needs.map { it.id } }
 
       var active = 0
       for (u in imgReqSent) {
@@ -706,7 +740,8 @@ object AgentLoop {
   }
   fun imgPendiente(): String {
     try {
-      val uuids = try { (TerrainComposition.textureIds() + PrimDecoder.texList(px, py, pz)).distinct() } catch(_: Throwable) { emptyList<String>() }
+      // 7.83 C16: el mismo orden de necesidad que los kicks y el rescate.
+      val uuids = try { textureNeeds().map { it.id } } catch(_: Throwable) { emptyList<String>() }
       var pedidas = 0
       var ok = 0
       var vistas = 0
@@ -782,6 +817,14 @@ object AgentLoop {
               try { onTick?.invoke("POS-SIM x=" + x + " y=" + y + " z=" + z) } catch(_: Throwable) {}
               try { sendThrottle("entrada") } catch(_: Throwable) {}
             }
+          }
+          // 7.83: RegionHandle U64 en offset 56 (tras Position 32-43 y
+          // LookAt 44-55; message_template.msg v2.0). 0 = inválido, no se guarda.
+          if (pl.size >= 64) {
+            try {
+              val handle = ByteBuffer.wrap(pl, 56, 8).order(ByteOrder.LITTLE_ENDIAN).long
+              if (handle != 0L) regionHandle = handle
+            } catch(_: Throwable) {}
           }
         } catch(_: Throwable) {}
       }
@@ -908,6 +951,8 @@ object AgentLoop {
     try { imgNoDb.clear() } catch(_: Throwable) {}
     try { imgHexDone.clear() } catch(_: Throwable) {}
     try { destLine = "IMAGE-DEST pendiente" } catch(_: Throwable) {}
+    try { regionHandle = -1L } catch(_: Throwable) {}
+    try { lastTexPlanLine = "TEX-PLAN sin-kick-aun" } catch(_: Throwable) {}
     try { loopT0 = System.currentTimeMillis() } catch(_: Throwable) {}
     try { throttleSentN = 0L } catch(_: Throwable) {}
     try { throttleLastMs = 0L } catch(_: Throwable) {}
@@ -935,7 +980,6 @@ object AgentLoop {
         loopAddr = UdpCircuit.sessionAddr ?: InetAddress.getByName(s.simIp)
         UdpCircuit.sessionAddr = loopAddr
         try { val dl = "IMAGE-DEST ip=" + (try { loopAddr?.hostAddress ?: s.simIp } catch(_: Throwable) { s.simIp }) + " port=" + s.simPort; destLine = dl; onTick?.invoke(dl) } catch(_: Throwable) {}
-        try { sintDone = false } catch(_: Throwable) {}
         sock.soTimeout = 15
         try { sock.receiveBufferSize = 262144 } catch(_: Throwable) {}
         val addr = loopAddr!!
@@ -1119,10 +1163,21 @@ object AgentLoop {
             lastStreamKick = now
             try {
               if (loopSock != null && loopAddr != null) {
-                val textureIds = try {
-                  (TerrainComposition.textureIds() + PrimDecoder.texList(px, py, pz, WorldRenderConfig.TEXTURE_IDS_WINDOW) + AvatarAppearanceState.textures()).distinct()
-                } catch(_: Throwable) { emptyList<String>() }
-                try { TexFetch.requestVisible(textureIds, WorldRenderConfig.TEXTURE_REQUESTS_PER_KICK) } catch(_: Throwable) {}
+                // 7.83 C16: tiers terreno/appearance -> dibujadas -> entrantes.
+                val needs = try { textureNeeds() } catch(_: Throwable) { emptyList<TexNeed>() }
+                val textureIds = needs.map { it.id }
+                val added = try { TexFetch.requestVisible(textureIds, WorldRenderConfig.TEXTURE_REQUESTS_PER_KICK) } catch(_: Throwable) { 0 }
+                val drawnFresh = try { SlWorldRenderer.drawnTexFresh() } catch(_: Throwable) { false }
+                // drawn= = dibujadas que entraron en la lista (tier 1 tras
+                // dedup contra terreno/appearance); el tamaño bruto del
+                // snapshot está en GFX-DIAG como drawnTex=.
+                val drawnN = try { if (drawnFresh) needs.count { it.tier == 1 } else 0 } catch(_: Throwable) { 0 }
+                val incomingN = try { needs.count { it.tier == if (drawnFresh) 2 else 1 } } catch(_: Throwable) { 0 }
+                val ageMs = try { if (SlWorldRenderer.lastDrawnTexAtMs > 0L) SystemClock.elapsedRealtime() - SlWorldRenderer.lastDrawnTexAtMs else -1L } catch(_: Throwable) { -1L }
+                try {
+                  lastTexPlanLine = "TEX-PLAN src=" + (if (drawnFresh) "drawn" else "fallback") +
+                    " drawn=" + drawnN + " incoming=" + incomingN + " added=" + added + " ageMs=" + ageMs
+                } catch(_: Throwable) {}
                 try { sendImageReqBody("stream") } catch(_: Throwable) {}
               }
             } catch(_: Throwable) {}
@@ -1142,9 +1197,8 @@ object AgentLoop {
             try { if (imgRxCount > 0 || rxDescartados > 0) onTick?.invoke("IMAGE-RX-N n=" + imgRxCount + " RX-DESCARTADOS n=" + rxDescartados) } catch(_: Throwable) {}
             try {
               if (loopSock != null && loopAddr != null) {
-                val textureIds = try {
-                  (TerrainComposition.textureIds() + PrimDecoder.texList(px, py, pz)).distinct()
-                } catch(_: Throwable) { emptyList<String>() }
+                // 7.83 C16: misma necesidad unificada que el kick de 1 s.
+                val textureIds = try { textureNeeds().map { it.id } } catch(_: Throwable) { emptyList<String>() }
 
                 try { TexFetch.requestVisible(textureIds, 24) } catch(_: Throwable) {}
                 try { sendImageReqBody("tick") } catch(_: Throwable) {}
