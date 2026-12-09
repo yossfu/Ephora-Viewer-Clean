@@ -86,6 +86,11 @@ object CapsManager {
   // "expected", reintentar UNA vez con esa versión.
   @Volatile var lastBakeRequestedCof = -1
     private set
+  // 7.85 P5: cuándo se hizo la última petición real de bake (para el
+  // reintento sin respuesta: si el bake se pidió y la appearance propia
+  // sigue sin llegar pasados 180 s, se vuelve a pedir).
+  @Volatile var lastBakeRequestMs = 0L
+    private set
   @Volatile var lastBakeResult = "sin-pedir"
     private set
   @Volatile var bakeInFlight = false
@@ -117,17 +122,23 @@ object CapsManager {
     } catch (_: Throwable) { -1 to "" }
   }
 
-  suspend fun requestServerBake(cofVersion: Int): String = withContext(Dispatchers.IO) {
+  // 7.85 P5: force=true re-pide aunque ya se pidiera esta versión (el
+  // llamador lo usa solo si la appearance propia sigue sin llegar
+  // 180 s después de la petición). El resultado se DEVUELVE sin
+  // loguearlo aquí: el llamador (AgentLoop) lo emite al reporte, así
+  // cada intento deja exactamente una línea BAKE-.
+  suspend fun requestServerBake(cofVersion: Int, force: Boolean = false): String = withContext(Dispatchers.IO) {
     if (cofVersion <= 0) return@withContext "BAKE-SIN-COF cof-desconocido"
     val url = caps["UpdateAvatarAppearance"] ?: ""
     if (url.isBlank()) return@withContext "BAKE-SIN-CAP"
     if (bakeInFlight) return@withContext "BAKE-EN-VUELO cof=" + cofVersion
-    if (cofVersion == lastBakeRequestedCof) return@withContext "BAKE-YA-PEDIDO cof=" + cofVersion
+    if (!force && cofVersion == lastBakeRequestedCof) return@withContext "BAKE-YA-PEDIDO cof=" + cofVersion
     try {
       val received = AvatarAppearanceState.cofVersion
       if (received > 0 && cofVersion <= received) return@withContext "BAKE-YA-RECIBIDO cof=" + cofVersion + " recibido=" + received
     } catch (_: Throwable) {}
     bakeInFlight = true
+    lastBakeRequestMs = System.currentTimeMillis()
     try {
       var cof = cofVersion
       var attempt = 0
@@ -162,7 +173,6 @@ object CapsManager {
         break
       }
       lastBakeResult = result
-      try { AgentLoop.onTick?.invoke(result) } catch (_: Throwable) {}
       result
     } finally {
       bakeInFlight = false

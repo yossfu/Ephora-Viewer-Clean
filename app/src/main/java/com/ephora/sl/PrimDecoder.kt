@@ -1510,6 +1510,49 @@ object PrimDecoder {
   fun fullTexLine(): String {
     return "FULL-TEX conTex=" + nFullTex + " sinTex=" + nFullSinTex
   }
+  // 7.85: posición MUNDO de un prim para ordenar la publicación. Las
+  // x/y/z de un hijo son LOCALES al padre (el renderer ya lo compone
+  // en poseOf); ordenar por la cruda escondía paredes hijas de
+  // linksets: un hijo local (5,0,1) de una raíz en (115,120,24)
+  // ordenaba a ~170 m del avatar y caía fuera del presupuesto de
+  // 1800 aunque su sitio real estuviera a 8 m. Misma matemática que
+  // poseOf (cadena de hasta 3 niveles: hijo, padre, abuelo). Si el
+  // padre no está en recs, se devuelve la posición propia, igual que
+  // el fallback de poseOf.
+  private fun qMulP(ax: Float, ay: Float, az: Float, aw: Float, bx: Float, by: Float, bz: Float, bw: Float) = floatArrayOf(aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz)
+  private fun qRotP(qx: Float, qy: Float, qz: Float, qw: Float, x: Double, y: Double, z: Double): DoubleArray {
+    val tx = 2.0 * (qy * z - qz * y); val ty = 2.0 * (qz * x - qx * z); val tz = 2.0 * (qx * y - qy * x)
+    return doubleArrayOf(x + qw * tx + (qy * tz - qz * ty), y + qw * ty + (qz * tx - qx * tz), z + qw * tz + (qx * ty - qy * tx))
+  }
+  // Solo se llama con el candado de recs tomado (publish). Devuelve
+  // la posición mundo (x, y, z) del registro.
+  private fun worldPosLocked(r: Prim): DoubleArray {
+    if (r.parentId <= 0L) return doubleArrayOf(r.x, r.y, r.z)
+    val chain = ArrayList<Prim>(3)
+    var cur: Prim? = r
+    while (cur != null && chain.size < 3) {
+      chain.add(cur)
+      cur = if (cur.parentId > 0L) recs[cur.parentId] else null
+    }
+    var wx = chain.last().x
+    var wy = chain.last().y
+    var wz = chain.last().z
+    var qx = chain.last().rotX
+    var qy = chain.last().rotY
+    var qz = chain.last().rotZ
+    var qw = chain.last().rotW
+    var i = chain.size - 2
+    while (i >= 0) {
+      val c = chain[i]
+      val v = qRotP(qx, qy, qz, qw, c.x, c.y, c.z)
+      wx += v[0]; wy += v[1]; wz += v[2]
+      val q = qMulP(qx, qy, qz, qw, c.rotX, c.rotY, c.rotZ, c.rotW)
+      val l = Math.sqrt((q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).toDouble()).coerceAtLeast(1e-6).toFloat()
+      qx = q[0] / l; qy = q[1] / l; qz = q[2] / l; qw = q[3] / l
+      i--
+    }
+    return doubleArrayOf(wx, wy, wz)
+  }
   fun publish(ax: Double, ay: Double, az: Double): List<Prim> {
     try {
       synchronized(recs) {
@@ -1531,10 +1574,15 @@ object PrimDecoder {
         // Distance is the primary interest rule. Readiness is not allowed to
         // push a nearby wall/object behind a far object that happens to be decoded.
         // This mirrors the viewer's interest/priority model: nearest world first.
+        // 7.85: ordenar por posición MUNDO (worldPosLocked), no por la
+        // cruda: los hijos llevan coordenadas locales al padre y con la
+        // cruda una pared cercana ordenaba a cientos de metros y se
+        // quedaba fuera del presupuesto (ver worldPosLocked).
         val sorted = all.sortedBy { r ->
-          (r.x - ax) * (r.x - ax) +
-            (r.y - ay) * (r.y - ay) +
-            (r.z - az) * (r.z - az)
+          val w = worldPosLocked(r)
+          (w[0] - ax) * (w[0] - ax) +
+            (w[1] - ay) * (w[1] - ay) +
+            (w[2] - az) * (w[2] - az)
         }
         if (recs.size > 4000) {
           var i = 0

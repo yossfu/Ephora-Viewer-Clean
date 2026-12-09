@@ -318,8 +318,21 @@ object AgentLoop {
   // 7.84 A5: texturas forbidden ya anunciadas por UDP (una línea por
   // textura y sesión, para no inundar el reporte).
   val imgForbLogged = LinkedHashSet<String>()
-  // 7.84 B3: el chequeo del bake (10 s tras arrancar) se hace una sola vez.
-  var bakeChecked = false
+  // 7.85 P5: el chequeo del bake NO es de una sola vez. En sesión
+  // reanudada el loop sigue corriendo (el servicio lo mantiene) y
+  // AgentLoop.start() no se vuelve a llamar, así que el trigger de
+  // 10 s de la 7.84 (bakeChecked, una sola vez por arranque) ya estaba
+  // consumido y la petición no dejaba rastro en el reporte. Ahora el
+  // chequeo se repite cada 60 s mientras no haya llegado la appearance
+  // propia, y se rearma en cada AgentMovementComplete (entrada a región
+  // o reentrada tras TP). bakeArmedAtMs marca desde cuándo vale la
+  // appearance recibida (la de la región anterior no cuenta).
+  @Volatile var bakeLastCheckMs = 0L
+  @Volatile var bakeArmedAtMs = 0L
+  @Volatile var bakeSkipLogged = false
+  // 7.85 P8: resultado de la última alimentación de la vía de fondo de
+  // texturas (va en la línea TEX-PLAN).
+  @Volatile var lastBgAdded = 0
   fun imgLista(u: String): Boolean {
     // A reassembled J2C stream is not yet renderable. Only a decoded Bitmap
     // is a usable asset, so never stop retries merely because UDP assembly finished.
@@ -814,6 +827,19 @@ object AgentLoop {
           }
         } catch(_: Throwable) {}
       }
+      // 7.85 animación: AvatarAnimation (High 20 o Low 0xFFFF0014; el
+      // handler acepta ambas formas y registra cuál llegó). Antes caía
+      // en descartados como med:14.
+      if (mid == 20 || mid == 0xFFFF0014.toInt()) {
+        try {
+          val d = UdpCircuit.decode(buf, len)
+          if (d != null) {
+            AvatarAnimationState.accept(d.payload, mid)?.let { line ->
+              try { onTick?.invoke(line) } catch(_: Throwable) {}
+            }
+          }
+        } catch(_: Throwable) {}
+      }
       if (mid == 11) {
         try {
           val d = UdpCircuit.decode(buf, len)
@@ -857,24 +883,38 @@ object AgentLoop {
               if (handle != 0L) regionHandle = handle
             } catch(_: Throwable) {}
           }
+          // 7.85 P5: entrada a región (login o reentrada tras TP): rearmar
+          // el chequeo del bake — la appearance propia de la región
+          // anterior no vale para la nueva y el trigger debe volver a
+          // disparar aunque el loop no se reinicie.
+          try { bakeArmedAtMs = System.currentTimeMillis(); bakeLastCheckMs = 0L; bakeSkipLogged = false } catch(_: Throwable) {}
         } catch(_: Throwable) {}
       }
-      if (mid == 64 || mid == 66 || mid == 69 || mid == 72 || mid == 73) {
+      // 7.85 P7: los mensajes Teleport son Low (message_template.msg:
+      // TeleportLocal Low 64, TeleportProgress Low 66, TeleportFinish
+      // Low 69, TeleportCancel Low 72, TeleportStart Low 73,
+      // TeleportFailed Low 74) y en el cable van como ID de 4 bytes
+      // 0xFFFF00NN (igual que RegionHandshake 0xFFFF0094 o AMC
+      // 0xFFFF00FA; ver UdpCircuit.decode y SLMessageFactory de
+      // Linkpoint). Compararlos como enteros pequeños (64/66/69/72/73)
+      // dejaba la rama inalcanzable: progreso/fin/reentrada nunca se
+      // veían y los paquetes caían en RX-DESCARTADOS.
+      if (mid == 0xFFFF0040.toInt() || mid == 0xFFFF0042.toInt() || mid == 0xFFFF0045.toInt() || mid == 0xFFFF0048.toInt() || mid == 0xFFFF0049.toInt() || mid == 0xFFFF004A.toInt()) {
         try {
           val d = UdpCircuit.decode(buf, len)
           val pl = d?.payload ?: ByteArray(0)
-          if (mid == 66) {
+          if (mid == 0xFFFF0042.toInt()) {
             var msg = "?"
             try { if (pl.size > 21) { val ml = pl[20].toInt() and 0xFF; if (ml in 1..500 && 21 + ml <= pl.size) msg = String(pl, 21, ml, Charsets.UTF_8) } } catch(_: Throwable) {}
             var fl = -1L
             try { if (pl.size >= 20) fl = ByteBuffer.wrap(pl, 16, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL } catch(_: Throwable) {}
             try { onTick?.invoke("TP-PROGRESS flags=" + fl + " msg=" + msg.take(120)) } catch(_: Throwable) {}
-          } else if (mid == 64) {
+          } else if (mid == 0xFFFF0040.toInt()) {
             var x = 0f; var y = 0f; var z = 0f
             try { if (pl.size >= 32) { val bb = ByteBuffer.wrap(pl, 20, 12).order(ByteOrder.LITTLE_ENDIAN); x = bb.float; y = bb.float; z = bb.float } } catch(_: Throwable) {}
             try { px = x.toDouble(); py = y.toDouble(); pz = z.toDouble() } catch(_: Throwable) {}
             try { onTick?.invoke("TP-LOCAL x=" + x + " y=" + y + " z=" + z) } catch(_: Throwable) {}
-          } else if (mid == 69) {
+          } else if (mid == 0xFFFF0045.toInt()) {
             var ip = "?"; var port = 0; var seed = ""; var hd = -1L
             try {
               if (pl.size >= 36) {
@@ -886,8 +926,14 @@ object AgentLoop {
               }
             } catch(_: Throwable) {}
             try { onTick?.invoke("TP-FINISH ip=" + ip + " port=" + port + " handle=" + hd + " seed=" + seed.take(1500)) } catch(_: Throwable) {}
-          } else if (mid == 72) {
+          } else if (mid == 0xFFFF0048.toInt()) {
             try { onTick?.invoke("TP-CANCEL") } catch(_: Throwable) {}
+          } else if (mid == 0xFFFF004A.toInt()) {
+            // TeleportFailed Low 74 (sim->viewer): AgentID (16) + Reason
+            // Variable 1 (1 byte de longitud en 16, texto en 17).
+            var reason = "?"
+            try { if (pl.size > 17) { val rl = pl[16].toInt() and 0xFF; if (rl in 1..500 && 17 + rl <= pl.size) reason = String(pl, 17, rl, Charsets.UTF_8) } } catch(_: Throwable) {}
+            try { onTick?.invoke("TP-FAILED reason=" + reason.take(200)) } catch(_: Throwable) {}
           } else {
             try { onTick?.invoke("TP-START") } catch(_: Throwable) {}
           }
@@ -981,7 +1027,7 @@ object AgentLoop {
     try { imgSeen.clear() } catch(_: Throwable) {}
     try { imgNoDb.clear() } catch(_: Throwable) {}
     try { imgForbLogged.clear() } catch(_: Throwable) {}
-    try { bakeChecked = false } catch(_: Throwable) {}
+    try { bakeLastCheckMs = 0L; bakeArmedAtMs = System.currentTimeMillis(); bakeSkipLogged = false } catch(_: Throwable) {}
     try { ownLocalId = -1L } catch(_: Throwable) {}
     try { imgHexDone.clear() } catch(_: Throwable) {}
     try { destLine = "IMAGE-DEST pendiente" } catch(_: Throwable) {}
@@ -1177,7 +1223,7 @@ object AgentLoop {
                     }
                   } catch(_: Throwable) {}
                 }
-                if (rx != null && rx.msgId != 1 && rx.msgId != 2 && rx.msgId != 4 && rx.msgId != 0xFF06 && rx.msgId != 12 && rx.msgId != 13 && rx.msgId != 14 && rx.msgId != 15 && rx.msgId != 16 && rx.msgId != 0xFFFFFFFB.toInt() && rx.msgId != 0xFFFF008B.toInt() && rx.msgId != 9 && rx.msgId != 10 && rx.msgId != 86 && rx.msgId != 64 && rx.msgId != 66 && rx.msgId != 69 && rx.msgId != 72 && rx.msgId != 73 && rx.msgId != -1 && rx.msgId != 11 && rx.msgId != 0xFFFF00FA.toInt() && rx.msgId != 0xFFFF0094.toInt() && rx.msgId != 0xFFFF00FE.toInt() && rx.msgId != 0xFFFF00EC.toInt() && rx.msgId != 236 && rx.msgId != 0xFFFF0142.toInt() && rx.msgId != 0xFFFF0143.toInt() && rx.msgId != 0xFFFF0056.toInt()) {
+                if (rx != null && rx.msgId != 1 && rx.msgId != 2 && rx.msgId != 4 && rx.msgId != 0xFF06 && rx.msgId != 12 && rx.msgId != 13 && rx.msgId != 14 && rx.msgId != 15 && rx.msgId != 16 && rx.msgId != 0xFFFFFFFB.toInt() && rx.msgId != 0xFFFF008B.toInt() && rx.msgId != 9 && rx.msgId != 10 && rx.msgId != 86 && rx.msgId != 0xFFFF0040.toInt() && rx.msgId != 0xFFFF0042.toInt() && rx.msgId != 0xFFFF0045.toInt() && rx.msgId != 0xFFFF0048.toInt() && rx.msgId != 0xFFFF0049.toInt() && rx.msgId != 0xFFFF004A.toInt() && rx.msgId != -1 && rx.msgId != 11 && rx.msgId != 0xFFFF00FA.toInt() && rx.msgId != 0xFFFF0094.toInt() && rx.msgId != 0xFFFF00FE.toInt() && rx.msgId != 0xFFFF00EC.toInt() && rx.msgId != 236 && rx.msgId != 0xFFFF0142.toInt() && rx.msgId != 0xFFFF0143.toInt() && rx.msgId != 0xFFFF0056.toInt() && rx.msgId != 20 && rx.msgId != 0xFFFF0014.toInt()) {
                   try {
                     val d = UdpCircuit.decode(p.data, p.length)
                     if (d != null) {
@@ -1222,7 +1268,11 @@ object AgentLoop {
                 val ageMs = try { if (SlWorldRenderer.lastDrawnTexAtMs > 0L) SystemClock.elapsedRealtime() - SlWorldRenderer.lastDrawnTexAtMs else -1L } catch(_: Throwable) { -1L }
                 try {
                   lastTexPlanLine = "TEX-PLAN src=" + (if (drawnFresh) "drawn" else "fallback") +
-                    " drawn=" + drawnN + " incoming=" + incomingN + " added=" + added + " ageMs=" + ageMs
+                    " drawn=" + drawnN + " incoming=" + incomingN + " added=" + added + " ageMs=" + ageMs +
+                    // 7.85 P8: última alimentación de la vía de fondo y su
+                    // profundidad en cola (si bgQ se queda en 0 con miles
+                    // pendientes, la vía no está alimentando).
+                    " bg=" + lastBgAdded + " bgQ=" + (try { TexFetch.bgQueued() } catch(_: Throwable) { -1 })
                 } catch(_: Throwable) {}
                 try { sendImageReqBody("stream") } catch(_: Throwable) {}
               }
@@ -1247,35 +1297,71 @@ object AgentLoop {
                 val textureIds = try { textureNeeds().map { it.id } } catch(_: Throwable) { emptyList<String>() }
 
                 try { TexFetch.requestVisible(textureIds, 24) } catch(_: Throwable) {}
+                // 7.85 P8: vía de fondo — texturas asignadas pero fuera de
+                // la ventana C16 (no dibujadas / fuera del radio), por
+                // distancia. Sin esto el pipeline se quedaba parado
+                // (queued=0, inflight=0) con miles pendientes: la
+                // prioridad por dibujado nunca las pedía.
+                try {
+                  val bgIds = PrimDecoder.texList(px, py, pz, 4096)
+                  lastBgAdded = try { TexFetch.requestBackground(bgIds, 48) } catch(_: Throwable) { 0 }
+                } catch(_: Throwable) {}
                 try { sendImageReqBody("tick") } catch(_: Throwable) {}
                 try { onTick?.invoke(TexFetch.status()) } catch(_: Throwable) {}
               }
             } catch(_: Throwable) {}
-            // 7.84 B3: pedir el bake UNA vez por sesión si a los 10 s del
-            // arranque no llegó la appearance propia. Si ya llegó, nada.
-            // La versión del COF viene del login; solo si falta se pide
-            // por FetchInventoryDescendents2. Nunca se inventa una versión.
+            // 7.85 P5: chequeo del bake PERIÓDICO (cada 60 s), no de una
+            // sola vez: en sesión reanudada el loop no se reinicia y el
+            // trigger de la 7.84 ya estaba consumido, así que la petición
+            // no dejaba rastro. La sesión reanudada hereda caps y COF
+            // en memoria (estáticos); si la cap falta, se re-adquieren
+            // las caps con la seed guardada. La versión del COF viene
+            // del login; solo si falta se pide por
+            // FetchInventoryDescendents2. Nunca se inventa una versión.
+            // Si el bake se pidió y 180 s después la appearance propia
+            // sigue sin llegar, se vuelve a pedir (force).
             try {
-              if (!bakeChecked) {
-                bakeChecked = true
-                if (AvatarAppearanceState.lastRxMs != 0L) {
-                  try { onTick?.invoke("BAKE-NO-NECESARIO appearance-propia-recibida") } catch(_: Throwable) {}
-                } else if ((try { CapsManager.caps["UpdateAvatarAppearance"] } catch(_: Throwable) { null }).isNullOrBlank()) {
-                  try { onTick?.invoke("BAKE-SIN-CAP UpdateAvatarAppearance") } catch(_: Throwable) {}
+              val nowB = System.currentTimeMillis()
+              if (nowB - bakeLastCheckMs >= 60_000L) {
+                bakeLastCheckMs = nowB
+                val ownAppRxMs = try { AvatarAppearanceState.lastRxMs } catch(_: Throwable) { 0L }
+                val ownAppArrived = ownAppRxMs != 0L && ownAppRxMs >= bakeArmedAtMs
+                if (ownAppArrived) {
+                  if (!bakeSkipLogged) {
+                    bakeSkipLogged = true
+                    try { onTick?.invoke("BAKE-NO-NECESARIO appearance-propia-recibida") } catch(_: Throwable) {}
+                  }
                 } else {
                   launch(Dispatchers.IO) {
                     try {
-                      var cof = try { LoginManager.Session.cofVersion } catch(_: Throwable) { 0 }
-                      var src = try { LoginManager.Session.cofVersionSrc } catch(_: Throwable) { "" }
-                      if (cof <= 0) {
-                        cof = try { CapsManager.fetchCofVersionFromInventory() } catch(_: Throwable) { 0 }
-                        src = "descendents2"
+                      var capUrl = try { CapsManager.caps["UpdateAvatarAppearance"] } catch(_: Throwable) { null }
+                      if (capUrl.isNullOrBlank()) {
+                        val seed = try { LoginManager.Session.seedCap } catch(_: Throwable) { "" }
+                        if (seed.isNotBlank()) {
+                          try { CapsManager.fetchSeed(seed) } catch(_: Throwable) {}
+                          capUrl = try { CapsManager.caps["UpdateAvatarAppearance"] } catch(_: Throwable) { null }
+                          try { onTick?.invoke("BAKE-CAPS-READQUIRIDAS cap=" + (if (capUrl.isNullOrBlank()) "no" else "si")) } catch(_: Throwable) {}
+                        }
                       }
-                      if (cof <= 0) {
-                        try { onTick?.invoke("BAKE-SIN-COF cof-desconocido") } catch(_: Throwable) {}
+                      if (capUrl.isNullOrBlank()) {
+                        try { onTick?.invoke("BAKE-SIN-CAP UpdateAvatarAppearance") } catch(_: Throwable) {}
                       } else {
-                        try { onTick?.invoke("BAKE-INTENTO cof=" + cof + " src=" + src) } catch(_: Throwable) {}
-                        try { CapsManager.requestServerBake(cof) } catch(_: Throwable) {}
+                        var cof = try { LoginManager.Session.cofVersion } catch(_: Throwable) { 0 }
+                        var src = try { LoginManager.Session.cofVersionSrc } catch(_: Throwable) { "" }
+                        if (cof <= 0) {
+                          cof = try { CapsManager.fetchCofVersionFromInventory() } catch(_: Throwable) { 0 }
+                          src = "descendents2"
+                        }
+                        if (cof <= 0) {
+                          try { onTick?.invoke("BAKE-SIN-COF cof-desconocido") } catch(_: Throwable) {}
+                        } else {
+                          val lastReq = try { CapsManager.lastBakeRequestedCof } catch(_: Throwable) { -1 }
+                          val lastReqMs = try { CapsManager.lastBakeRequestMs } catch(_: Throwable) { 0L }
+                          val force = lastReq == cof && lastReqMs > 0L && nowB - lastReqMs >= 180_000L
+                          try { onTick?.invoke("BAKE-INTENTO cof=" + cof + " src=" + src + (if (force) " reintento-sin-respuesta" else "")) } catch(_: Throwable) {}
+                          val bakeRes = try { CapsManager.requestServerBake(cof, force) } catch(_: Throwable) { "" }
+                          if (bakeRes.isNotBlank()) { try { onTick?.invoke(bakeRes) } catch(_: Throwable) {} }
+                        }
                       }
                     } catch(_: Throwable) {}
                   }

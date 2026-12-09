@@ -253,6 +253,8 @@ object UdpCircuit {
     return when (id) {
       1 -> "StartPingCheck"
       158 -> "AvatarAppearance"
+      20 -> "AvatarAnimation"
+      0xFFFF0014.toInt() -> "AvatarAnimation"
       2 -> "CompletePingCheck"
       4 -> "AgentUpdate"
       0xFF06 -> "CoarseLocationUpdate"

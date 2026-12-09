@@ -35,7 +35,7 @@ tasks.named("preBuild").configure {
 plugins { id("com.android.application"); kotlin("android") }
 android { namespace = "com.ephora.sl"; compileSdk = 34; ndkVersion = "27.0.12077973"
 buildFeatures { buildConfig = true }
-defaultConfig { applicationId = "com.ephora.sl"; minSdk = 29; targetSdk = 34; versionCode = 154; versionName = "7.84-real-sl-rebuild"
+defaultConfig { applicationId = "com.ephora.sl"; minSdk = 29; targetSdk = 34; versionCode = 155; versionName = "7.85-real-sl-rebuild"
 externalNativeBuild { cmake { cppFlags += "-std=c++17"; abiFilters += listOf("arm64-v8a") } } }
 compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1+" } }
@@ -47,8 +47,10 @@ implementation("androidx.activity:activity:1.9.2"); // https://dl.google.com/dl/
 implementation("androidx.drawerlayout:drawerlayout:1.2.0"); // https://dl.google.com/dl/android/maven2/androidx/drawerlayout/drawerlayout/maven-metadata.xml
 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"); // https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-android/maven-metadata.xml
 implementation("com.squareup.okhttp3:okhttp:4.12.0"); // https://repo1.maven.org/maven2/com/squareup/okhttp3/okhttp/maven-metadata.xml
-implementation("com.google.android.filament:filament-android:1.54.5"); // https://repo1.maven.org/maven2/com/google/android/filament/filament-android/maven-metadata.xml
-implementation("com.google.android.filament:gltfio-android:1.54.5"); // https://repo1.maven.org/maven2/com/google/android/filament/gltfio-android/maven-metadata.xml
-implementation("com.google.android.filament:filament-utils-android:1.54.5"); // https://repo1.maven.org/maven2/com/google/android/filament/filament-utils-android/maven-metadata.xml
+// 7.85: dependencias Filament 1.54.5 ELIMINADAS (filament-android,
+// gltfio-android, filament-utils-android): el renderer es GLES 2.0 a mano
+// y ningún .kt/.cpp importa Filament (verificado por grep); eran peso
+// muerto. La migración a Filament, si se hace, es un proyecto aparte
+// (plan en ephora-clean-filament-migracion-plan.md), no un cambio de deps.
 testImplementation("junit:junit:4.13.2")
 }

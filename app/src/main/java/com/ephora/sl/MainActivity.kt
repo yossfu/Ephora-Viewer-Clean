@@ -432,6 +432,11 @@ class MainActivity : ComponentActivity() {
       sb.append("\nPRIMS-DEC terse=").append(PrimDecoder.nTerse).append("/").append(PrimDecoder.nObjTerse).append("(q=").append(PrimDecoder.nTerseQ).append(" f=").append(PrimDecoder.nTerseF).append(") comp=").append(PrimDecoder.nComp).append("/").append(PrimDecoder.nObjComp).append(" full=").append(PrimDecoder.nFull).append("/").append(PrimDecoder.nObjFull).append(" cached=").append(PrimDecoder.nCached).append(" kill=").append(PrimDecoder.nKill)
       sb.append("\n").append(PrimDecoder.estadoFijo())
       sb.append("\n").append(AgentLoop.descTop())
+      // 7.85 animación: estado RX/pose/descarga/esqueleto en el reporte.
+      sb.append("\n").append(try { AvatarAnimationState.status() } catch(_: Throwable) { "ANIM-RX error" })
+      sb.append("\n").append(try { AvatarAnimator.status() } catch(_: Throwable) { "ANIM-POSE error" })
+      sb.append("\n").append(try { AnimAssetFetcher.status() } catch(_: Throwable) { "ANIM-FETCH error" })
+      sb.append("\n").append(try { AvatarSkeleton.status() } catch(_: Throwable) { "SKEL error" })
       sb.append("\n").append(AgentLoop.imgPendiente())
       sb.append("\n").append(try { AgentLoop.lastTexPlanLine } catch(_: Throwable) { "TEX-PLAN error" })
       sb.append("\n").append(AgentLoop.terrenoPend())

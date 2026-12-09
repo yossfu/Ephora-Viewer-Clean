@@ -34,7 +34,10 @@ object TexFetch {
     val uuid: String,
     val priority: Int,
     val enqueuedAt: Long,
-    var attempt: Int = 0
+    var attempt: Int = 0,
+    // 7.85 P8: vía de fondo (texturas no dibujadas): prioridad baja y
+    // sin expulsión; los Request prioritarios siempre van antes.
+    val bg: Boolean = false
   ) : Comparable<Request> {
     override fun compareTo(other: Request): Int {
       val p = other.priority.compareTo(priority)
@@ -54,6 +57,10 @@ object TexFetch {
   // 7.84 A6: el sim dijo ImageNotInDatabase (Low 86) para estos ids
   // (prefijo de 8 hex, como imgNoDb de AgentLoop): no re-pedirlos por UDP.
   private val notInDb = ConcurrentHashMap.newKeySet<String>()
+  // 7.85 P8: texturas que agotaron los reintentos HTTP sin 403 ni
+  // no-existe (error transitorio): no se pierden para siempre; la vía
+  // de fondo las vuelve a ofrecer tras 5 min de enfriamiento.
+  private val exhaustedAt = ConcurrentHashMap<String, Long>()
   fun markNotInDb(id8: String) { try { if (id8.length >= 8) notInDb.add(id8.lowercase().take(8)) } catch (_: Throwable) {} }
   fun isNotInDb(uuid: String): Boolean = try { notInDb.contains(uuid.lowercase().take(8)) } catch (_: Throwable) { false }
   private val workers = ArrayList<Job>()
@@ -68,6 +75,8 @@ object TexFetch {
   @Volatile private var http403GetTexture = 0L
   @Volatile private var httpOkViewerAsset = 0L
   @Volatile private var httpOkGetTexture = 0L
+  // 7.85 P8: texturas alimentadas por la vía de fondo (acumulado).
+  @Volatile private var bgAddedTotal = 0L
   @Volatile private var lastError = "-"
   @Volatile var done = false
     private set
@@ -103,6 +112,8 @@ object TexFetch {
     notFound.clear()
     forbidden.clear()
     notInDb.clear()
+    exhaustedAt.clear()
+    bgAddedTotal = 0L
     retryAt.clear()
     queued.clear()
     queue.clear()
@@ -163,6 +174,52 @@ object TexFetch {
     return added
   }
 
+  /**
+   * 7.85 P8: vía de fondo para las texturas asignadas que la prioridad
+   * por dibujado (C16) nunca pide: la lista completa por distancia
+   * (PrimDecoder.texList con ventana grande). Prioridad baja (<=100,
+   * siempre por debajo de la prioritaria, >=700), sin expulsión y con
+   * hueco reservado en la cola para la vía prioritaria, así nunca la
+   * satura ni la retrasa: los trabajadores toman siempre primero lo
+   * prioritario y la cola de prioridad puede expulsar lo de fondo.
+   * Las texturas que agotaron reintentos por error transitorio se
+   * vuelven a ofrecer tras 5 min de enfriamiento. El fix 403 de la
+   * 7.84 no se toca: forbidden y notFound se siguen saltando siempre.
+   */
+  fun requestBackground(ids: List<String>, max: Int = 48): Int {
+    if (max <= 0 || ids.isEmpty()) return 0
+    if (textureBaseUrls().isEmpty()) return 0
+    var added = 0
+    val now = System.currentTimeMillis()
+
+    for ((idx, raw) in ids.distinct().withIndex()) {
+      if (added >= max) break
+      // Hueco para la vía prioritaria: el fondo nunca llena la cola.
+      if (queue.size >= MAX_QUEUE - 128) break
+      val uuid = raw.lowercase()
+      try { UUID.fromString(uuid) } catch (_: Throwable) { continue }
+      if (ImageAssets.has(uuid) || inFlight.contains(uuid) || queued.contains(uuid) || notFound.contains(uuid) || forbidden.contains(uuid)) continue
+      if ((retryAt[uuid] ?: 0L) > now) continue
+      val ex = exhaustedAt[uuid]
+      if (ex != null) {
+        if (now - ex < 300_000L) continue
+        exhaustedAt.remove(uuid)
+      }
+      // Prioridad de fondo: 100-idx, siempre por debajo de la
+      // prioritaria (1000-idx). Dentro del fondo, cerca antes que lejos.
+      val prio = 100 - idx
+      if (queued.add(uuid)) {
+        queue.offer(Request(uuid, prio, now, 0, true))
+        added++
+        bgAddedTotal++
+      }
+    }
+    return added
+  }
+
+  /** 7.85 P8: peticiones de fondo esperando en cola (para TEX-PLAN). */
+  fun bgQueued(): Int = try { queue.count { it.bg } } catch (_: Throwable) { -1 }
+
   private fun textureBaseUrls(): List<Pair<String, String>> {
     val out = ArrayList<Pair<String, String>>()
     try { CapsManager.caps["ViewerAsset"]?.takeIf { it.isNotBlank() }?.let { out.add("ViewerAsset" to it) } } catch (_: Throwable) {}
@@ -176,6 +233,7 @@ object TexFetch {
       queued.remove(request.uuid)
       if (ImageAssets.has(request.uuid) || notFound.contains(request.uuid) || forbidden.contains(request.uuid)) continue
       inFlight.add(request.uuid)
+      var requeued = false
       try {
         val ok = fetch(request)
         if (!ok && !notFound.contains(request.uuid) && !forbidden.contains(request.uuid) && request.attempt < MAX_RETRIES) {
@@ -184,7 +242,7 @@ object TexFetch {
           retryAt[request.uuid] = System.currentTimeMillis() + backoff
           delay(backoff)
           retryAt.remove(request.uuid)
-          if (!ImageAssets.has(request.uuid) && queued.add(request.uuid)) queue.offer(request)
+          if (!ImageAssets.has(request.uuid) && queued.add(request.uuid)) { queue.offer(request); requeued = true }
         }
       } catch (e: Throwable) {
         httpFail++
@@ -192,10 +250,16 @@ object TexFetch {
         if (!notFound.contains(request.uuid) && !forbidden.contains(request.uuid) && request.attempt < MAX_RETRIES) {
           request.attempt++
           delay(1500L * (1L shl (request.attempt - 1)))
-          if (!ImageAssets.has(request.uuid) && queued.add(request.uuid)) queue.offer(request)
+          if (!ImageAssets.has(request.uuid) && queued.add(request.uuid)) { queue.offer(request); requeued = true }
         }
       } finally {
         inFlight.remove(request.uuid)
+      }
+      // 7.85 P8: intentos agotados sin 403 ni no-existe: marcar la hora
+      // para que la vía de fondo los vuelva a ofrecer tras 5 min. Sin
+      // esto, un error transitorio condenaba la textura para siempre.
+      if (!requeued && request.attempt >= MAX_RETRIES && !ImageAssets.has(request.uuid) && !notFound.contains(request.uuid) && !forbidden.contains(request.uuid)) {
+        try { exhaustedAt[request.uuid] = System.currentTimeMillis() } catch (_: Throwable) {}
       }
     }
   }
@@ -319,6 +383,11 @@ object TexFetch {
       " baseOk=VA:" + httpOkViewerAsset + "/GT:" + httpOkGetTexture +
       " nodb=" + notInDb.size +
       " cache=" + ImageAssets.bitmapCount() +
+      // 7.85 P8: la vía de fondo debe verse avanzar (en cola ahora,
+      // alimentadas en total, agotadas en enfriamiento).
+      " bg=" + bgQueued() +
+      " bgTot=" + bgAddedTotal +
+      " exh=" + exhaustedAt.size +
       " last=" + lastError
   }
 }
