@@ -571,6 +571,9 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
       // 7.85 animación: programa skinned (G1b). Try/catch propio: si el
       // shader skinned falla, skinProgram queda en 0 y el avatar usa el
       // path rígido (pose T) sin tumbar el renderer.
+      // 7.85.1: APAGADO (SKIN_PROGRAM_ENABLED=false) mientras se aísla el
+      // crash del primer frame 3D de la 7.85.
+      if (SKIN_PROGRAM_ENABLED) {
       try {
         skinProgram = linkProgram(AvatarSkinning.VERTEX_SKINNED, FRAGMENT)
         skinPosLoc = GLES20.glGetAttribLocation(skinProgram, "aPosition")
@@ -589,6 +592,7 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
         skinTerrainModeLoc = GLES20.glGetUniformLocation(skinProgram, "uTerrainMode")
         skinBonesLoc = GLES20.glGetUniformLocation(skinProgram, AvatarSkinning.UNIFORM_BONES)
       } catch (_: Throwable) { skinProgram = 0 }
+      }
       glTextures.clear()
       // 7.85: la superficie nueva pierde también los VBOs (los nombres
       // GL mueren con el contexto) y la caché de estado GL.
@@ -1213,6 +1217,9 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
   // crearse (PrimShapes/MeshAssets/avatar los construyen una vez), así
   // que subir una vez es válido.
   private fun vboFor(b: FloatBuffer): Int {
+    // 7.85.1: VBOs apagados (ver SKIN_PROGRAM_ENABLED): el draw usa el
+    // camino 7.84 de arrays del cliente.
+    if (!VBO_ENABLED) return 0
     if (program == 0) return 0
     val key = System.identityHashCode(b)
     val hit = vboCache[key]
@@ -1702,6 +1709,15 @@ class SlWorldRenderer(private val ctx: Context) : GLSurfaceView.Renderer {
     // 7.85: tope de VBOs cacheados (formas 256 + caras de mesh 256 +
     // avatar + built-ins; 1024 deja margen sin crecer sin límite).
     private const val VBO_CACHE_MAX = 1024
+    // 7.85.1: el primer frame 3D de la 7.85 crashea al entrar al mundo y
+    // no deja CRASH-PREVIO (crash nativo, no excepción Java). Los dos
+    // caminos GL nuevos de la 7.85 (programa skinned + VBOs) quedan
+    // APAGADOS hasta aislar el culpable: el render vuelve al camino 7.84
+    // (arrays del cliente + avatar rígido). El resto de la 7.85 (bake en
+    // sesión reanudada, receptor TP, cámara follow, paredes, texturas en
+    // segundo plano) sigue activo.
+    private const val SKIN_PROGRAM_ENABLED = false
+    private const val VBO_ENABLED = false
     private const val KIND_OBJECT = 0
     private const val KIND_AVATAR = 1
     // 7.83 C16: último snapshot de texturas de geometría dibujada.
