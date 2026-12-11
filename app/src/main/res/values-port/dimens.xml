@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Vertical: drawer algo más estrecho. La palanca fija usa los
+         mismos tamaños que en apaisado (zona 160 dp, base 56 dp): ya no
+         hay override de zona, para que no se corte en ninguna orientación. -->
+    <dimen name="drawer_width">280dp</dimen>
+    <dimen name="topbar_icon">40dp</dimen>
+</resources>

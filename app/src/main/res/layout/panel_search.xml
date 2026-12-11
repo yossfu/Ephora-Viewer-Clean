@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Buscar (7.80, spec §7.3): esqueleto. UI completa (texto + tres
+     modos Personas/Lugares/Grupos, como search_fragment.xml de Lumiya);
+     al buscar muestra el estado honesto, sin resultados inventados. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <EditText
+        android:id="@+id/searchInput"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:hint="@string/search_hint"
+        android:textColor="#E8EDF7"
+        android:textColorHint="#9AA3B2"
+        android:textSize="14sp"
+        android:background="@drawable/field_bg"
+        android:paddingStart="12dp"
+        android:paddingEnd="12dp"
+        android:imeOptions="actionSearch"
+        android:inputType="text"
+        android:maxLines="1" />
+
+    <RadioGroup
+        android:id="@+id/searchMode"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingTop="12dp">
+
+        <RadioButton
+            android:id="@+id/searchPeople"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/search_people"
+            android:textColor="#E8EDF7"
+            android:textSize="14sp"
+            android:buttonTint="#22D3EE"
+            android:checked="true" />
+
+        <RadioButton
+            android:id="@+id/searchPlaces"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/search_places"
+            android:textColor="#E8EDF7"
+            android:textSize="14sp"
+            android:buttonTint="#22D3EE" />
+
+        <RadioButton
+            android:id="@+id/searchGroups"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/search_groups"
+            android:textColor="#E8EDF7"
+            android:textSize="14sp"
+            android:buttonTint="#22D3EE" />
+    </RadioGroup>
+
+    <Button
+        android:id="@+id/searchGo"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:text="@string/search_go"
+        android:textColor="#E8EDF7"
+        android:textSize="14sp"
+        android:background="@drawable/btn_dark" />
+
+    <TextView
+        android:id="@+id/searchStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#9AA3B2"
+        android:textSize="13sp"
+        android:paddingTop="12dp" />
+
+    <ListView
+        android:id="@+id/searchResults"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:layout_marginTop="8dp"
+        android:divider="#2A3448"
+        android:dividerHeight="1dp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/searchDetail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#E8EDF7"
+        android:textSize="13sp"
+        android:paddingTop="8dp"
+        android:visibility="gone" />
+
+    <Button
+        android:id="@+id/searchTp"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:text="@string/search_tp"
+        android:textSize="14sp"
+        android:textColor="#E8EDF7"
+        android:background="@drawable/btn_dark"
+        android:layout_marginTop="8dp"
+        android:visibility="gone" />
+
+</LinearLayout>

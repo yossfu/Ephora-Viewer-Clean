@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Objetos (7.80, spec §7.10): objetos cercanos desde
+     AgentLoop.objetos, ordenados por distancia a la posición propia
+     (AgentLoop.px/py/pz). La clase ObjectPanel construye las filas en
+     onShow()/refresh(); tocar una fila muestra su detalle. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/panel_bg"
+    android:padding="8dp">
+
+    <ScrollView
+        android:id="@+id/objectScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
+            android:id="@+id/objectList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+
+    <TextView
+        android:id="@+id/objectEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/empty_objects"
+        android:textSize="14sp"
+        android:textColor="#9AA7BD"
+        android:paddingTop="8dp" />
+
+    <TextView
+        android:id="@+id/objectDetail"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:textSize="13sp"
+        android:textColor="#E8EDF7"
+        android:background="@drawable/card_bg"
+        android:padding="10dp" />
+
+    <TextView
+        android:id="@+id/objectNote"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/objects_touch_note"
+        android:textSize="13sp"
+        android:textColor="#9AA7BD"
+        android:paddingTop="8dp" />
+</LinearLayout>

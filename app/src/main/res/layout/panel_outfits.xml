@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Vestuarios (7.80, spec §7.4): esqueleto. Atuendo actual (la
+     lectura de initial-outfit se cablea en H4) + línea real de baked del
+     avatar propio + lista de outfits con estado vacío honesto. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <TextView
+        android:id="@+id/outfitsCurrent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/outfits_current"
+        android:textColor="#22D3EE"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/outfitsCurrentNote"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/outfits_current_note"
+        android:textColor="#9AA3B2"
+        android:textSize="13sp"
+        android:paddingTop="4dp" />
+
+    <TextView
+        android:id="@+id/outfitsBaked"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#E8EDF7"
+        android:textSize="12sp"
+        android:paddingTop="8dp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A3448"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="12dp" />
+
+    <TextView
+        android:id="@+id/outfitsEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/empty_outfits"
+        android:textColor="#9AA3B2"
+        android:textSize="14sp" />
+
+</LinearLayout>

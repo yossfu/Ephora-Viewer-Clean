@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Barra de chat inferior colapsable (7.80, spec §4.5): una sola línea
+     translúcida abajo con los últimos mensajes del chat local. Tocar la
+     abre el panel de Chat. No tapa la palanca ni los botones de acción:
+     va centrada abajo, por encima de la zona de la palanca. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/chat_bar_height"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:background="@drawable/topbar_bg"
+    android:paddingStart="12dp"
+    android:paddingEnd="4dp">
+
+    <TextView
+        android:id="@+id/chatBarLast"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="@string/chat_bar_hint"
+        android:textSize="13sp"
+        android:textColor="#E8EDF7"
+        android:maxLines="2"
+        android:ellipsize="end" />
+
+    <Button
+        android:id="@+id/chatBarOpen"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/chat_bar_open"
+        android:textSize="12sp"
+        android:textColor="#22D3EE"
+        android:background="@drawable/btn_dark" />
+
+</LinearLayout>

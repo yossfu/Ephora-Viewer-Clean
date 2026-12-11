@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Barra superior 7.96 vertical (orden UI explícita): 6 iconos
+     principales + flecha ›. El resto vive en el desplegable. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/topbar_height"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:paddingStart="4dp"
+    android:paddingEnd="4dp"
+    android:background="@drawable/topbar_bg">
+
+    <FrameLayout
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon">
+
+        <ImageButton
+            android:id="@+id/topChat"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:src="@drawable/ic_chat"
+            android:contentDescription="@string/top_chat_desc"
+            android:background="@android:color/transparent"
+            android:scaleType="fitCenter"
+            android:padding="6dp" />
+
+        <TextView
+            android:id="@+id/topChatBadge"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:layout_gravity="top|end"
+            android:gravity="center"
+            android:background="@drawable/badge_bg"
+            android:textColor="#FFFFFF"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <ImageButton
+        android:id="@+id/topMap"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_map"
+        android:contentDescription="@string/top_map_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="6dp" />
+
+    <ImageButton
+        android:id="@+id/topLandmark"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_landmark"
+        android:contentDescription="@string/top_landmark_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="6dp" />
+
+    <ImageButton
+        android:id="@+id/topAvatar"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_avatar"
+        android:contentDescription="@string/top_avatar_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="6dp" />
+
+    <ImageButton
+        android:id="@+id/topOutfit"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_outfit"
+        android:contentDescription="@string/top_outfit_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="6dp" />
+
+    <ImageButton
+        android:id="@+id/topSearch"
+        android:layout_width="@dimen/topbar_icon"
+        android:layout_height="@dimen/topbar_icon"
+        android:src="@drawable/ic_search"
+        android:contentDescription="@string/top_search_desc"
+        android:background="@android:color/transparent"
+        android:scaleType="fitCenter"
+        android:padding="6dp" />
+
+    <Space
+        android:layout_width="0dp"
+        android:layout_height="1dp"
+        android:layout_weight="1" />
+
+    <Button
+        android:id="@+id/topMore"
+        android:layout_width="28dp"
+        android:layout_height="32dp"
+        android:text="›"
+        android:textSize="16sp"
+        android:textColor="#CFEEFF"
+        android:background="@drawable/topmore_bg"
+        android:contentDescription="@string/top_more_desc" />
+
+</LinearLayout>

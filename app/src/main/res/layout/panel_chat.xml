@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Panel Chat (7.80, spec §7.6): pestañas Local / Amigos / Grupos + lista de
+     conversaciones + vista de mensajes. Los ids chatListScroll, chatList,
+     convBar, btnBack, convTitle, chatScroll, chatLog, inputRow, chatInput,
+     btnSend y btnRetry los cablea MainActivity por findViewById: sus tipos
+     son exactos y no deben cambiar. La cabecera (título + cerrar) la pone
+     el PanelHost; este layout es solo contenido. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/panel_bg"
+    android:padding="8dp">
+
+    <!-- Pestañas (las cablea MainActivity) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/chatTabLocal"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/chat_tab_local"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/chatTabFriends"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/chat_tab_friends"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/chatTabGroups"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:text="@string/chat_tab_groups"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+    </LinearLayout>
+
+    <!-- Nota de grupos (visible solo en la pestaña Grupos; la cablea MainActivity) -->
+    <TextView
+        android:id="@+id/chatGroupsNote"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:text="@string/chat_groups_note"
+        android:textSize="13sp"
+        android:textColor="#9AA7BD"
+        android:paddingTop="8dp" />
+
+    <Button
+        android:id="@+id/chatGroupsOpen"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:visibility="gone"
+        android:text="Grupos"
+        android:textSize="13sp"
+        android:textColor="#E8EDF7"
+        android:background="@drawable/btn_dark" />
+
+    <!-- Lista de conversaciones (la cablea MainActivity) -->
+    <ScrollView
+        android:id="@+id/chatListScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
+            android:id="@+id/chatList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+
+    <!-- Barra de conversación (la cablea MainActivity) -->
+    <LinearLayout
+        android:id="@+id/convBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <Button
+            android:id="@+id/btnBack"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:text="‹"
+            android:textSize="20sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <TextView
+            android:id="@+id/convTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textSize="15sp"
+            android:textColor="#E8EDF7"
+            android:paddingStart="8dp" />
+    </LinearLayout>
+
+    <!-- Historial de mensajes (lo cablea MainActivity) -->
+    <ScrollView
+        android:id="@+id/chatScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/chatLog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/empty_chat_local"
+            android:textSize="13sp"
+            android:textColor="#E8EDF7" />
+    </ScrollView>
+
+    <!-- Entrada de texto (la cablea MainActivity) -->
+    <LinearLayout
+        android:id="@+id/inputRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <EditText
+            android:id="@+id/chatInput"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:hint="@string/chat_write"
+            android:textSize="14sp"
+            android:textColor="#E8EDF7"
+            android:textColorHint="#9AA7BD"
+            android:background="@drawable/field_bg"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:inputType="text" />
+
+        <Button
+            android:id="@+id/btnSend"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:text="›"
+            android:textSize="20sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_cyan" />
+
+        <Button
+            android:id="@+id/btnRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:text="↻"
+            android:textSize="16sp"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+    </LinearLayout>
+</LinearLayout>

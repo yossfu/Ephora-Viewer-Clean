@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Menú retráctil principal (7.80, spec §4.2): entra desde la izquierda
+     con el icono ☰. Orden adaptado del NavDrawerAdapter de Lumiya.
+     Cabecera: nombre del avatar + posición. Cada entrada abre su panel
+     (o la acción: Ir a casa / Cerrar sesión, con confirmación). -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0B1020">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingBottom="12dp">
+
+            <TextView
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:gravity="center"
+                android:text="E"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:textColor="#06222A"
+                android:background="@drawable/btn_cyan" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingStart="12dp">
+
+                <TextView
+                    android:id="@+id/drawerAvatarName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/drawer_no_session"
+                    android:textSize="17sp"
+                    android:textStyle="bold"
+                    android:textColor="#E8EDF7" />
+
+                <TextView
+                    android:id="@+id/drawerRegion"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/top_region_unknown"
+                    android:textSize="12sp"
+                    android:textColor="#22D3EE" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/menuMundo"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:text="@string/menu_world"
+            android:drawableStart="@drawable/ic_map"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuChat"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_chat"
+            android:drawableStart="@drawable/ic_chat"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuMapa"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_map"
+            android:drawableStart="@drawable/ic_map"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuInventario"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_inventory"
+            android:drawableStart="@drawable/ic_backpack"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuBuscar"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_search"
+            android:drawableStart="@drawable/ic_search"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuVestuarios"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_outfits"
+            android:drawableStart="@drawable/ic_outfit"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuLandmarks"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_landmarks"
+            android:drawableStart="@drawable/ic_landmark"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuGrupos"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_groups"
+            android:drawableStart="@drawable/ic_groups"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuAmigos"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_friends"
+            android:drawableStart="@drawable/ic_friends"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuAvatar"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_avatar"
+            android:drawableStart="@drawable/ic_avatar"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuObjetos"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_objects"
+            android:drawableStart="@drawable/ic_object"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuHome"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_home"
+            android:drawableStart="@drawable/ic_home"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuConfig"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:text="@string/menu_settings"
+            android:drawableStart="@drawable/ic_settings"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E8EDF7"
+            android:background="@drawable/btn_dark" />
+
+        <Button
+            android:id="@+id/menuLogout"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="16dp"
+            android:text="@string/menu_logout"
+            android:drawableStart="@drawable/ic_close"
+            android:drawablePadding="12dp"
+            android:gravity="start|center_vertical"
+            android:textColor="#E5484D"
+            android:background="@drawable/btn_dark" />
+
+    </LinearLayout>
+</ScrollView>

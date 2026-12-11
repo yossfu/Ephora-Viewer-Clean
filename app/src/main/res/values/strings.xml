@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Textos en español de la 7.80 ("Lumiya moderno y mejorado").
+  Regla de oro: ningún texto inventa contenido. Todo lo que aún no está
+  conectado lo dice tal cual.
+-->
+<resources>
+    <string name="app_name">EPHORA SL</string>
+
+    <!-- Barra superior -->
+    <string name="top_menu_desc">Abrir menú</string>
+    <string name="top_chat_desc">Chat</string>
+    <string name="top_map_desc">Mapa</string>
+    <string name="top_landmark_desc">Landmarks</string>
+    <string name="top_avatar_desc">Mi avatar</string>
+    <string name="top_outfit_desc">Vestuarios</string>
+    <string name="top_search_desc">Buscar</string>
+    <string name="top_friends_desc">Amigos</string>
+    <string name="top_groups_desc">Grupos</string>
+    <string name="top_mundo_desc">Mundo 3D</string>
+    <string name="top_object_desc">Objetos</string>
+    <string name="top_home_desc">Ir a casa</string>
+    <string name="top_more_desc">Más opciones</string>
+    <string name="top_inventory_desc">Inventario</string>
+    <string name="top_settings_desc">Configuración</string>
+    <string name="top_region_unknown">Región</string>
+
+    <!-- Drawer / menú principal -->
+    <string name="drawer_no_session">Sin sesión</string>
+    <string name="menu_world">Mundo 3D</string>
+    <string name="menu_chat">Chat</string>
+    <string name="menu_map">Mapa</string>
+    <string name="menu_inventory">Inventario</string>
+    <string name="menu_search">Buscar</string>
+    <string name="menu_outfits">Vestuarios</string>
+    <string name="menu_landmarks">Landmarks</string>
+    <string name="menu_groups">Grupos</string>
+    <string name="menu_friends">Amigos</string>
+    <string name="menu_avatar">Mi avatar</string>
+    <string name="menu_objects">Objetos</string>
+    <string name="menu_home">Ir a casa</string>
+    <string name="menu_settings">Configuración</string>
+    <string name="menu_logout">Cerrar sesión</string>
+    <string name="logout_confirm_title">Cerrar sesión</string>
+    <string name="logout_confirm_msg">Se cerrará la conexión con Second Life y volverás al login. ¿Seguro?</string>
+    <string name="home_confirm_title">Ir a casa</string>
+    <string name="home_confirm_msg">Teleportar a tu casa (home). ¿Seguro?</string>
+    <string name="need_world">Entra al mundo primero</string>
+
+    <!-- Paneles: estados vacíos honestos -->
+    <string name="empty_map">Aún no hay mapa de la región cargado. Los puntos son tu posición y la de la gente cercana (coarse).</string>
+    <string name="empty_inventory">El inventario aún no está conectado. Entra al mundo para cargarlo.</string>
+    <string name="empty_inventory_folder">Esta carpeta está vacía</string>
+    <string name="empty_search">La búsqueda aún no está conectada</string>
+    <string name="empty_outfits">No tienes outfits guardados</string>
+    <string name="empty_landmarks">No tienes landmarks guardados</string>
+    <string name="empty_groups">Aún no se ha cargado tu lista de grupos</string>
+    <string name="empty_friends">Aún no tienes amigos añadidos</string>
+    <string name="empty_chat_local">Nadie ha escrito aún</string>
+    <string name="empty_chat_im">Sin conversaciones</string>
+    <string name="empty_objects">No hay objetos cercanos</string>
+    <string name="empty_soon">próximamente</string>
+
+    <!-- Mapa -->
+    <string name="map_title">Mapa</string>
+    <string name="map_center_me">Centrar en mí</string>
+    <string name="map_go_home">Ir a casa</string>
+    <string name="map_go_coords">Ir a coordenadas…</string>
+    <string name="map_zoom_in">Acercar</string>
+    <string name="map_zoom_out">Alejar</string>
+    <string name="map_nearby">Gente cercana</string>
+    <string name="map_tap_note">Toca el mapa para ver coordenadas. El teleport por toque llega en H3.</string>
+    <string name="map_you">Tú</string>
+    <string name="map_tp_here">Teleportar aquí (%1$d, %2$d)</string>
+    <string name="map_tp_confirm">¿Teleportar a %1$d, %2$d de esta región?</string>
+    <string name="map_tp_sending">Teleportando a %1$d, %2$d…</string>
+    <string name="map_tp_sent">Teleport a %1$d, %2$d enviado</string>
+    <string name="map_tp_fail">No se pudo enviar el teleport (¿sigues en el mundo?)</string>
+    <string name="map_no_region">Sin región actual: no se puede teleportar</string>
+
+    <!-- Inventario -->
+    <string name="inv_title">Inventario</string>
+    <string name="inv_search_hint">Buscar en esta carpeta…</string>
+    <string name="inv_not_loaded">aún no cargado</string>
+    <string name="inv_tap_action">tocar</string>
+    <string name="inv_back">⬆ Subir / Atrás</string>
+    <string name="inv_loading">Cargando carpeta…</string>
+    <string name="inv_no_session">Entra al mundo primero para ver tu inventario.</string>
+    <string name="inv_pick_root">Elige qué abrir: tu inventario o la biblioteca.</string>
+    <string name="inv_counts">%1$d carpetas, %2$d ítems</string>
+    <string name="inv_tp_sent">Teleport a %1$s enviado</string>
+    <string name="inv_tp_fail">No se pudo enviar el teleport (¿sigues en el mundo?)</string>
+    <string name="inv_unsupported">Eso aún no se puede usar (tipo %1$d)</string>
+    <string name="inv_folder_system">Carpetas del sistema</string>
+    <string name="inv_folder_mine">Mi inventario</string>
+    <string name="inv_folder_library">Biblioteca</string>
+    <string name="inv_folder_landmarks">Landmarks</string>
+    <string name="inv_folder_clothing">Ropa</string>
+    <string name="inv_folder_objects">Objetos</string>
+    <string name="inv_folder_outfits">Vestuarios</string>
+
+    <!-- Buscar -->
+    <string name="search_title">Buscar</string>
+    <string name="search_hint">Qué buscas…</string>
+    <string name="search_go">Buscar</string>
+    <string name="search_people">Personas</string>
+    <string name="search_places">Lugares</string>
+    <string name="search_groups">Grupos</string>
+    <string name="search_places_only">De momento solo Lugares (regiones y sitios). Personas y Grupos llegan después.</string>
+    <string name="search_no_results">Sin resultados</string>
+    <string name="search_agents">%1$d avatares</string>
+    <string name="search_row_region">[Región] %1$s (%2$d)</string>
+    <string name="search_row_place">[Sitio] %1$s</string>
+    <string name="search_tp">Teleportar</string>
+    <string name="search_tp_place">Pedir datos y teleportar</string>
+    <string name="search_tp_sending">Teleportando a %1$s…</string>
+    <string name="search_tp_sent">Teleport a %1$s enviado</string>
+    <string name="search_tp_fail">No se pudo enviar el teleport (¿sigues en el mundo?)</string>
+
+    <!-- Vestuarios -->
+    <string name="outfits_title">Vestuarios</string>
+    <string name="outfits_current">Atuendo actual</string>
+    <string name="outfits_current_note">El atuendo actual se recibe en el login (initial-outfit); su lectura se cablea en H4.</string>
+    <string name="outfits_wear">Vestir</string>
+    <string name="outfits_wearing">Vistiendo «%1$s»…</string>
+
+    <!-- Mi avatar: atuendo -->
+    <string name="avatar_cof_title">Lo que llevas puesto</string>
+    <string name="avatar_cof_empty">Aún sin cargar (abre el inventario primero).</string>
+    <string name="avatar_cof_remove">Quitar</string>
+
+    <!-- Landmarks -->
+    <string name="landmarks_title">Landmarks</string>
+    <string name="landmarks_create">Crear landmark aquí</string>
+    <string name="landmarks_create_note">Crear landmarks necesita el inventario conectado (H4).</string>
+    <string name="landmarks_loading">Cargando landmarks…</string>
+    <string name="landmarks_tp">Teleportar</string>
+    <string name="landmarks_tp_to">Teleportar a %1$s</string>
+    <string name="landmarks_tp_sent">Teleport a %1$s enviado</string>
+    <string name="landmarks_tp_fail">No se pudo enviar el teleport (¿sigues en el mundo?)</string>
+
+    <!-- Chat -->
+    <string name="chat_title">Chat</string>
+    <string name="chat_tab_local">Local · proximidad</string>
+    <string name="chat_tab_friends">Amigos</string>
+    <string name="chat_tab_groups">Grupos</string>
+    <string name="chat_groups_note">Abre un grupo desde el panel Grupos.</string>
+    <string name="chat_write">Escribe…</string>
+
+    <!-- Grupos -->
+    <string name="groups_title">Grupos</string>
+    <string name="groups_open_chat">Abrir chat de grupo</string>
+
+    <!-- Amigos -->
+    <string name="friends_title">Amigos</string>
+    <string name="friends_search_hint">Buscar amigo…</string>
+    <string name="friends_online">en línea</string>
+    <string name="friends_offline">sin conexión</string>
+    <string name="friends_unknown">estado no disponible</string>
+
+    <!-- Mi avatar -->
+    <string name="avatar_title">Mi avatar</string>
+    <string name="avatar_profile_note">Perfil completo (grupos, picks, primera vida): próximamente.</string>
+
+    <!-- Objetos -->
+    <string name="objects_title">Objetos</string>
+    <string name="objects_touch_note">Tocar, sentarse y pagar: próximamente. Los nombres de los objetos llegan con sus propiedades (próximamente).</string>
+
+    <!-- Configuración -->
+    <string name="settings_title">Configuración</string>
+    <string name="settings_conn">Conexión</string>
+    <string name="settings_3d">3D</string>
+    <string name="settings_perf">Rendimiento</string>
+    <string name="settings_chat">Chat</string>
+    <string name="settings_look">Apariencia</string>
+    <string name="settings_cache">Caché</string>
+    <string name="settings_account">Cuenta</string>
+    <string name="settings_diag">Diagnóstico</string>
+    <string name="settings_soon">próximamente</string>
+    <string name="settings_clear_cache">Limpiar caché de texturas/mesh</string>
+    <string name="settings_clear_cache_note">La limpieza de caché llega con el inventario de texturas (H4/H8).</string>
+
+    <!-- Controles -->
+    <string name="action_jump">Saltar</string>
+    <string name="action_run">Correr</string>
+    <string name="action_fly">Volar</string>
+    <string name="fly_no_perm">Volar: el permiso de la parcela aún no se ha leído (próximamente)</string>
+    <string name="chat_bar_hint">Escribe…</string>
+    <string name="chat_bar_open">CHAT</string>
+    <string name="remember_user">Recordar usuario</string>
+</resources>

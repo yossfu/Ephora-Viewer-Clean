@@ -1,0 +1,297 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Carcasa 7.80 ("Lumiya moderno y mejorado", spec §5).
+     Una sola activity: login -> pantalla de carga -> mundo 3D directo
+     (sin lobby, sin pantalla intermedia "mundo"). La UI vive SOBRE el
+     mundo: barra superior, palanca flotante, botones de acción, barra de
+     chat colapsable y paneles (hueco panelSlot). El drawer START es el
+     menú principal (14 entradas, orden Lumiya). El drawer END de
+     depuración se eliminó: consola y reporte viven en Config -> Diagnóstico. -->
+<androidx.drawerlayout.widget.DrawerLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/drawer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <FrameLayout
+        android:id="@+id/content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000">
+
+        <FrameLayout
+            android:id="@+id/loginView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <ImageView
+                android:id="@+id/loginBg"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="centerCrop"
+                android:src="@drawable/login_bg"
+                android:alpha="0.35"
+                android:background="#000000" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/overlay_gradient" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:padding="24dp">
+
+                    <LinearLayout
+                        android:id="@+id/card"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="24dp"
+                        android:background="@drawable/login_card_bg">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="EPHORA SL"
+                            android:textSize="28sp"
+                            android:textStyle="bold"
+                            android:gravity="center"
+                            android:letterSpacing="0.15"
+                            android:textColor="#FFFFFF" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Visor Second Life · Agni"
+                            android:textSize="13sp"
+                            android:gravity="center"
+                            android:textColor="#9AA7BD" />
+
+                        <Space
+                            android:layout_width="match_parent"
+                            android:layout_height="16dp" />
+
+                        <EditText
+                            android:id="@+id/userFull"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="usuario: nombre, Nombre o nombre.apellido"
+                            android:textColor="#E8EDF7"
+                            android:textColorHint="#8A94A6"
+                            android:background="@drawable/login_field_bg"
+                            android:padding="12dp"
+                            android:inputType="text"
+                            android:minHeight="52dp" />
+
+                        <EditText
+                            android:id="@+id/userLopt"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:hint="apellido opcional (cuenta legacy)"
+                            android:textColor="#E8EDF7"
+                            android:textColorHint="#8A94A6"
+                            android:background="@drawable/login_field_bg"
+                            android:padding="12dp"
+                            android:inputType="text"
+                            android:minHeight="52dp" />
+
+                        <EditText
+                            android:id="@+id/pw"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:hint="password"
+                            android:textColor="#E8EDF7"
+                            android:textColorHint="#8A94A6"
+                            android:background="@drawable/login_field_bg"
+                            android:padding="12dp"
+                            android:inputType="textPassword"
+                            android:minHeight="52dp" />
+
+                        <CheckBox
+                            android:id="@+id/chkShow"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="mostrar password"
+                            android:textColor="#E8EDF7"
+                            android:buttonTint="#FFFFFF" />
+
+                        <CheckBox
+                            android:id="@+id/chkRemember"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/remember_user"
+                            android:checked="true"
+                            android:textColor="#E8EDF7"
+                            android:buttonTint="#FFFFFF" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Grid: Second Life Main (Agni)"
+                            android:textSize="13sp"
+                            android:gravity="center"
+                            android:textColor="#9AA7BD" />
+
+                        <Space
+                            android:layout_width="match_parent"
+                            android:layout_height="12dp" />
+
+                        <Button
+                            android:id="@+id/btnEnter"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="ENTRAR"
+                            android:textSize="18sp"
+                            android:minHeight="56dp"
+                            android:textColor="#000000"
+                            android:background="@drawable/btn_crystal" />
+
+                        <ProgressBar
+                            android:id="@+id/prog"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/phase"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:textSize="14sp"
+                            android:gravity="center"
+                            android:textColor="#D7DEE8" />
+
+                    </LinearLayout>
+                </LinearLayout>
+            </ScrollView>
+
+            <Button
+                android:id="@+id/loginMenu"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_gravity="top|start"
+                android:layout_margin="8dp"
+                android:text="☰"
+                android:textSize="20sp"
+                android:textColor="#000000"
+                android:background="@drawable/btn_crystal" />
+
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/view3d"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            android:background="@android:color/transparent">
+
+            <android.opengl.GLSurfaceView
+                android:id="@+id/surface3d"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <com.ephora.sl.ui.JoystickView
+                android:id="@+id/joystickView"
+                android:layout_width="@dimen/joystick_zone_w"
+                android:layout_height="@dimen/joystick_zone_h"
+                android:layout_gravity="bottom|start"
+                android:layout_marginStart="16dp"
+                android:layout_marginBottom="60dp" />
+
+            <include
+                android:id="@+id/topBar"
+                layout="@layout/top_bar"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/topbar_height"
+                android:layout_gravity="top"
+                android:layout_margin="8dp" />
+
+            <!-- 7.96 cluster MOBA (orden UI del usuario): triángulo de pulgar
+                 derecho en vez de columna vertical. SALTO grande abajo,
+                 VOLAR arriba-izquierda, correr mini arriba. Sin zoom +/-. -->
+            <FrameLayout
+                android:id="@+id/actionButtons"
+                android:layout_width="140dp"
+                android:layout_height="160dp"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="12dp"
+                android:layout_marginBottom="60dp">
+
+                <ImageButton
+                    android:id="@+id/btnJump"
+                    android:layout_width="@dimen/action_btn"
+                    android:layout_height="@dimen/action_btn"
+                    android:layout_gravity="bottom|end"
+                    android:src="@drawable/ic_jump"
+                    android:contentDescription="@string/action_jump"
+                    android:background="@drawable/btn_circle"
+                    android:scaleType="fitCenter"
+                    android:padding="12dp" />
+
+                <ImageButton
+                    android:id="@+id/btnFly"
+                    android:layout_width="@dimen/action_btn"
+                    android:layout_height="@dimen/action_btn"
+                    android:layout_gravity="bottom|end"
+                    android:layout_marginEnd="66dp"
+                    android:layout_marginBottom="56dp"
+                    android:src="@drawable/ic_fly"
+                    android:contentDescription="@string/action_fly"
+                    android:background="@drawable/btn_circle"
+                    android:scaleType="fitCenter"
+                    android:padding="12dp"
+                    android:enabled="false"
+                    android:alpha="0.5" />
+
+                <Button
+                    android:id="@+id/btnRun"
+                    android:layout_width="@dimen/action_btn_run"
+                    android:layout_height="@dimen/action_btn_run"
+                    android:layout_gravity="bottom|end"
+                    android:layout_marginEnd="6dp"
+                    android:layout_marginBottom="112dp"
+                    android:text="OFF"
+                    android:textSize="9sp"
+                    android:textColor="#22D3EE"
+                    android:background="@drawable/btn_circle_toggle" />
+
+            </FrameLayout>
+
+            <include
+                android:id="@+id/chatBar"
+                layout="@layout/chat_bar"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/chat_bar_height"
+                android:layout_gravity="bottom"
+                android:layout_margin="8dp" />
+
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/panelSlot"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clickable="false" />
+
+        <include
+            android:id="@+id/loadingScreen"
+            layout="@layout/loading_screen"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+    </FrameLayout>
+
+    <!-- 7.96: drawer lateral eliminado (orden UI del usuario): el menú vive
+         en la barra superior + desplegable ›. El DrawerLayout raíz se
+         conserva para no tocar el cableado; sin vista de drawer no abre. -->
+
+</androidx.drawerlayout.widget.DrawerLayout>
